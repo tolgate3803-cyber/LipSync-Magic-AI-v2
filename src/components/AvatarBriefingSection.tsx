@@ -12,7 +12,7 @@ import {
   Info,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
-import { DEFAULT_AVATAR_IMAGE, isDefaultAvatarImage } from '../lib/avatarPreset';
+import { DEFAULT_AVATAR_IMAGE, DEFAULT_AVATAR_VIDEO, isDefaultAvatarImage } from '../lib/avatarPreset';
 
 export interface AvatarBriefingSectionProps {
   briefingMode: 'default' | 'youtube' | 'uploaded';
@@ -126,10 +126,78 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
 
   const [isVoiceActive, setIsVoiceActive] = useState<boolean>(false);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(false);
+  const avatarVideoRef = useRef<HTMLVideoElement | null>(null);
+  // "영상 원음" mode: plays the built-in clip with its own audio and stops the TTS narration
+  const [videoSoundOn, setVideoSoundOn] = useState<boolean>(false);
 
   const isDefaultAvatar = isDefaultAvatarImage(image);
   const avatarImageSrc = image || DEFAULT_AVATAR_IMAGE;
-  const isMotionActive = !prefersReducedMotion && (isPlaying || isVoiceActive);
+  // The built-in avatar is a real video, so the still-photo sway/nod/lip-sync layers are only
+  // used for a portrait the user uploaded themselves.
+  const usesPhotoAnimation = !isDefaultAvatar;
+  const isMotionActive = usesPhotoAnimation && !prefersReducedMotion && (isPlaying || isVoiceActive);
+
+  // Keep the built-in avatar clip in step with the briefing: play while the TTS narration (or the
+  // clip's own sound) is running, otherwise rest on the poster / first frame.
+  useEffect(() => {
+    const video = avatarVideoRef.current;
+    if (!video || !isDefaultAvatar) return;
+    const shouldPlay = isPlaying || videoSoundOn;
+    video.muted = !videoSoundOn;
+    if (shouldPlay) {
+      if (video.paused) {
+        void video.play().catch(() => {});
+      }
+    } else {
+      if (!video.paused) video.pause();
+      try {
+        video.currentTime = 0;
+      } catch {}
+    }
+  }, [isPlaying, videoSoundOn, isDefaultAvatar]);
+
+  // Each new briefing starts the clip from its first frame so the loop never begins mid-sentence
+  useEffect(() => {
+    const video = avatarVideoRef.current;
+    if (!video || !isPlaying) return;
+    try {
+      video.currentTime = 0;
+    } catch {}
+  }, [isPlaying]);
+
+  // Leaving the built-in avatar (a custom portrait, or another briefing source) exits clip-sound mode
+  useEffect(() => {
+    if (!isDefaultAvatar && videoSoundOn) setVideoSoundOn(false);
+  }, [isDefaultAvatar, videoSoundOn]);
+
+  const stopVideoSound = () => {
+    const video = avatarVideoRef.current;
+    setVideoSoundOn(false);
+    if (video && !isPlaying) {
+      video.muted = true;
+      video.pause();
+      try {
+        video.currentTime = 0;
+      } catch {}
+    }
+  };
+
+  const toggleVideoSound = () => {
+    const video = avatarVideoRef.current;
+    if (!video) return;
+    if (videoSoundOn) {
+      stopVideoSound();
+      return;
+    }
+    // The clip's own voice replaces the narration for now, so TTS is paused to avoid two voices
+    if (isPlaying) void handleMainPlayToggle();
+    setVideoSoundOn(true);
+    video.muted = false;
+    try {
+      video.currentTime = 0;
+    } catch {}
+    void video.play().catch(() => {});
+  };
 
   // Respect user prefers-reduced-motion setting
   useEffect(() => {
@@ -330,13 +398,50 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
             />
           ) : (
             <>
+              {isDefaultAvatar ? (
+                <div
+                  className={cn("w-full h-full relative", (isPlaying || videoSoundOn) && "cursor-pointer")}
+                  onClick={() => {
+                    if (videoSoundOn) stopVideoSound();
+                    else if (isPlaying) void handleMainPlayToggle();
+                  }}
+                >
+                  {/* Built-in avatar: a real clip of the architect speaking, nodding and gesturing */}
+                  <video
+                    ref={avatarVideoRef}
+                    src={DEFAULT_AVATAR_VIDEO}
+                    poster={avatarImageSrc}
+                    muted={!videoSoundOn}
+                    loop
+                    playsInline
+                    preload="auto"
+                    className="w-full h-full object-cover select-none bg-stone-900"
+                    aria-label="AI 여성 설계사 아바타 브리핑 영상"
+                  />
+
+                  {(isPlaying || videoSoundOn) && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (videoSoundOn) stopVideoSound();
+                        else void handleMainPlayToggle();
+                      }}
+                      className="absolute bottom-3 left-3 z-20 flex items-center gap-2 bg-black/70 hover:bg-black/85 backdrop-blur-xs text-white px-3 py-1.5 rounded-full text-[11px] font-bold border border-white/25 shadow-md cursor-pointer"
+                    >
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                      <span>{videoSoundOn ? '영상 원음 재생 중 · 탭하여 정지' : '브리핑 재생 중 · 탭하여 정지'}</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
               <div
                 className={cn("w-full h-full relative", isPlaying && "cursor-pointer")}
                 onClick={() => {
                   if (isPlaying) void handleMainPlayToggle();
                 }}
               >
-                {/* Built-in / uploaded portrait with breathing, sway, nod + soft mouth motion */}
+                {/* Uploaded portrait with breathing, sway, nod + soft mouth motion */}
                 <div className={cn("w-full h-full relative", isMotionActive && "avatar-breathe-active")}>
                   <div className={cn("w-full h-full relative", isMotionActive && "avatar-sway-active")}>
                     <div className={cn("w-full h-full relative", isMotionActive && "avatar-nod-active")}>
@@ -409,10 +514,11 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
                   </button>
                 )}
               </div>
+              )}
 
               {/* Player Overlays (Visible when not playing) */}
               <AnimatePresence>
-                {!isPlaying && (
+                {!isPlaying && !videoSoundOn && (
                   <motion.div
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
@@ -480,6 +586,29 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
             </>
           )}
         </div>
+
+        {/* Built-in avatar clip status + original sound option */}
+        {briefingMode === 'default' && isDefaultAvatar && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 px-1">
+            <span className="text-[10px] font-semibold text-[#302B26] flex items-center gap-1.5 text-left">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#059669]" />
+              실제 설계사 아바타 영상 · 브리핑 재생 시 입·고개·손짓이 반복 재생됩니다
+            </span>
+            <button
+              type="button"
+              onClick={toggleVideoSound}
+              className={cn(
+                "min-h-[36px] px-3 py-1.5 rounded-full text-[10px] font-bold border transition-all cursor-pointer flex items-center gap-1.5",
+                videoSoundOn
+                  ? "bg-[#064E3B] text-white border-[#064E3B]"
+                  : "bg-[#F7F4EC] text-[#302B26] border-[#D8CFC0] hover:bg-[#D1FAE5] hover:text-[#064E3B]"
+              )}
+              title="아바타 영상에 담긴 원음을 들려줍니다. 켜면 AI 보이스(TTS) 낭독은 잠시 멈춥니다."
+            >
+              {videoSoundOn ? '🔊 영상 원음 끄기' : '🔈 영상 원음 듣기'}
+            </button>
+          </div>
+        )}
 
         {/* Video Source Configuration Dashboard */}
         <div className="mt-5 p-4 bg-[#EFE9DC] border border-[#D8CFC0] rounded-2xl flex flex-col gap-4 text-left">
