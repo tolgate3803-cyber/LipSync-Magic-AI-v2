@@ -8,7 +8,7 @@ import XLSX from "xlsx-js-style";
 dotenv.config();
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 // Serve public directory statically at the root (guarantees manifest.json and sw.js are served immediately)
 app.use(express.static(path.join(process.cwd(), "public")));
