@@ -50,7 +50,6 @@ export const IntroVideoSection: React.FC = () => {
               controls
               playsInline
               preload="metadata"
-              poster="https://cdn.jsdelivr.net/gh/tolgate3803-cyber/LipSync-Magic-AI-v2@main/assets/intro-poster.jpg"
               src="https://cdn.jsdelivr.net/gh/tolgate3803-cyber/LipSync-Magic-AI-v2@main/assets/intro-promo.mp4"
               className="w-full h-full object-contain rounded-xl"
             >

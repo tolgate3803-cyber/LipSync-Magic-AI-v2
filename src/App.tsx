@@ -53,6 +53,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { createPortal } from 'react-dom';
 import { useDropzone } from 'react-dropzone';
 import { cn } from './lib/utils';
+import { DEFAULT_AVATAR_IMAGE, DEFAULT_AVATAR_MOUTH } from './lib/avatarPreset';
 import { AvatarBriefingSection } from './components/AvatarBriefingSection';
 import BiddingToolsSection from './components/BiddingToolsSection';
 import IntroVideoSection from './components/IntroVideoSection';
@@ -220,13 +221,13 @@ export default function App() {
     return null;
   };
 
-  const [image, setImage] = useState<string | null>("/assets/talking-parrot-poster.jpg");
+  const [image, setImage] = useState<string | null>(DEFAULT_AVATAR_IMAGE);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [mouthPosition, setMouthPosition] = useState({ x: 31, y: 57 }); // Percentage (Left parrot's beak by default)
-  const [mouthWidth, setMouthWidth] = useState(12); // Percentage of image width
-  const [mouthHeight, setMouthHeight] = useState(6); // Percentage of image height
+  const [mouthPosition, setMouthPosition] = useState({ ...DEFAULT_AVATAR_MOUTH.position }); // Percentage of image box (built-in avatar's mouth)
+  const [mouthWidth, setMouthWidth] = useState(DEFAULT_AVATAR_MOUTH.width); // Percentage of image width
+  const [mouthHeight, setMouthHeight] = useState(DEFAULT_AVATAR_MOUTH.height); // Percentage of image height
   const [narrationText, setNarrationText] = useState("안녕하십니까. 건축도면 자동설계 스마트 브리핑입니다. 입력하신 대지면적과 건축 규모, 앱에 내장된 표준품셈 기준 단가표로 산출한 공정별 예상 공사비와 주요 자재 물량, 설계 핵심 포인트를 알기 쉽게 안내해 드리겠습니다.");
   const [gender, setGender] = useState<'male' | 'female'>('female');
   const [voiceAge, setVoiceAge] = useState(30);
@@ -1309,37 +1310,21 @@ export default function App() {
       return;
     }
 
-    const isDefaultParrot =
-      !image ||
-      image === '/assets/talking-parrot-poster.jpg' ||
-      image.includes('parrot_video_thumbnail');
-
-    let recVideo: HTMLVideoElement | null = null;
     const img = new Image();
     img.crossOrigin = "anonymous";
+    img.src = image || DEFAULT_AVATAR_IMAGE;
+    await new Promise((resolve) => {
+      img.onload = resolve;
+      img.onerror = resolve;
+    });
 
-    if (isDefaultParrot) {
-      canvas.width = 1280;
-      canvas.height = 720;
-      recVideo = document.createElement('video');
-      recVideo.src = '/assets/talking-parrot.mp4';
-      recVideo.muted = true;
-      recVideo.loop = true;
-      recVideo.playsInline = true;
-      await new Promise((resolve) => {
-        if (!recVideo) return resolve(undefined);
-        recVideo.onloadeddata = resolve;
-        recVideo.onerror = resolve;
-      });
-    } else {
-      canvas.width = 1080;
-      canvas.height = 1080;
-      img.src = image!;
-      await new Promise((resolve) => {
-        img.onload = resolve;
-        img.onerror = resolve;
-      });
-    }
+    // Keep the recorded video in the same aspect ratio as the avatar photo so the
+    // tuned mouth coordinates still line up when the clip is played back.
+    const naturalW = img.naturalWidth || 1600;
+    const naturalH = img.naturalHeight || 900;
+    const recordWidth = Math.min(1600, naturalW);
+    canvas.width = recordWidth;
+    canvas.height = Math.round((recordWidth * naturalH) / naturalW);
 
     const stream = canvas.captureStream(30);
 
@@ -1389,10 +1374,6 @@ export default function App() {
       setIsRecording(false);
 
       try {
-        if (recVideo) {
-          recVideo.pause();
-          recVideo.src = '';
-        }
         recAudio.pause();
         recAudio.src = '';
         source.disconnect();
@@ -1406,11 +1387,6 @@ export default function App() {
     let startTime = 0;
     let smoothedVol = 0;
 
-    if (recVideo) {
-      recVideo.currentTime = 0;
-      await recVideo.play().catch(() => {});
-    }
-
     const renderFrame = (now: number) => {
       if (!startTime) startTime = now;
       const elapsedMs = now - startTime;
@@ -1418,9 +1394,7 @@ export default function App() {
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      if (isDefaultParrot && recVideo && recVideo.readyState >= 2) {
-        ctx.drawImage(recVideo, 0, 0, canvas.width, canvas.height);
-      } else {
+      {
         recAnalyser.getByteFrequencyData(freqData);
         let sum = 0;
         for (let i = 0; i < freqData.length; i++) {
@@ -1504,7 +1478,7 @@ export default function App() {
       if (showCaptions && narrationText) {
         ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
         const padding = 40;
-        const fontSize = isDefaultParrot ? 28 : 36;
+        const fontSize = 36;
         ctx.font = `${fontSize}px sans-serif`;
 
         const words = narrationText.split(' ');
@@ -2939,7 +2913,12 @@ export default function App() {
             setBriefingUploadedVideo={setBriefingUploadedVideo}
             getYouTubeId={getYouTubeId}
             image={image}
-            onResetDefaultAvatar={() => setImage('/assets/talking-parrot-poster.jpg')}
+            onResetDefaultAvatar={() => {
+              setImage(DEFAULT_AVATAR_IMAGE);
+              setMouthPosition({ ...DEFAULT_AVATAR_MOUTH.position });
+              setMouthWidth(DEFAULT_AVATAR_MOUTH.width);
+              setMouthHeight(DEFAULT_AVATAR_MOUTH.height);
+            }}
             audioUrl={audioUrl}
             isProcessing={isProcessing}
             isPlaying={isPlaying}

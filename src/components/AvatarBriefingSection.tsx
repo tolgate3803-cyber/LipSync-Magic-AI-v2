@@ -12,6 +12,7 @@ import {
   Info,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { DEFAULT_AVATAR_IMAGE, isDefaultAvatarImage } from '../lib/avatarPreset';
 
 export interface AvatarBriefingSectionProps {
   briefingMode: 'default' | 'youtube' | 'uploaded';
@@ -113,11 +114,9 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
   openImage,
 }) => {
   const avatarRootRef = useRef<HTMLDivElement | null>(null);
-  const avatarVideoRef = useRef<HTMLVideoElement | null>(null);
   const mouthWrapRef = useRef<HTMLDivElement | null>(null);
   const mouthGlowRef = useRef<HTMLDivElement | null>(null);
   const mouthInnerPathRef = useRef<SVGPathElement | null>(null);
-  const mouthTeethPathRef = useRef<SVGPathElement | null>(null);
   const mouthLowerLipRef = useRef<SVGPathElement | null>(null);
   const mouthUpperLipRef = useRef<SVGPathElement | null>(null);
 
@@ -128,10 +127,8 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
   const [isVoiceActive, setIsVoiceActive] = useState<boolean>(false);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(false);
 
-  const isDefaultParrotVideo =
-    !image ||
-    image === '/assets/talking-parrot-poster.jpg' ||
-    image.includes('parrot_video_thumbnail');
+  const isDefaultAvatar = isDefaultAvatarImage(image);
+  const avatarImageSrc = image || DEFAULT_AVATAR_IMAGE;
   const isMotionActive = !prefersReducedMotion && (isPlaying || isVoiceActive);
 
   // Respect user prefers-reduced-motion setting
@@ -143,17 +140,6 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
     mq.addEventListener?.('change', onChange);
     return () => mq.removeEventListener?.('change', onChange);
   }, []);
-
-  // Keep real talking parrot video playing smoothly and boost cadence while speaking
-  useEffect(() => {
-    const vid = avatarVideoRef.current;
-    if (!vid || briefingMode !== 'default' || !isDefaultParrotVideo) return;
-    vid.muted = true;
-    vid.playbackRate = isPlaying ? 1.05 : 0.72;
-    if (vid.paused) {
-      vid.play().catch(() => {});
-    }
-  }, [briefingMode, isDefaultParrotVideo, isPlaying]);
 
   // 60fps audio volume + lerped lip-sync DOM updater (zero full-App React re-renders)
   useEffect(() => {
@@ -191,13 +177,8 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
         );
         mouthInnerPathRef.current.setAttribute(
           'fill-opacity',
-          openAmt > 4 ? Math.min(0.92, 0.35 + openAmt * 0.015).toFixed(2) : '0'
+          openAmt > 4 ? Math.min(0.6, 0.12 + openAmt * 0.007).toFixed(2) : '0'
         );
-      }
-      if (mouthTeethPathRef.current) {
-        const teethY = openAmt * 0.05;
-        mouthTeethPathRef.current.style.opacity = openAmt > 20 ? '0.9' : '0';
-        mouthTeethPathRef.current.style.transform = `translateY(${teethY.toFixed(2)}px)`;
       }
       if (mouthLowerLipRef.current) {
         const l1 = 30 + openAmt * 0.65;
@@ -349,47 +330,20 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
             />
           ) : (
             <>
-              {isDefaultParrotVideo ? (
-                <div
-                  className={cn("w-full h-full relative", isPlaying && "cursor-pointer")}
-                  onClick={() => {
-                    if (isPlaying) void handleMainPlayToggle();
-                  }}
-                >
-                  <video
-                    ref={avatarVideoRef}
-                    src="/assets/talking-parrot.mp4"
-                    poster="/assets/talking-parrot-poster.jpg"
-                    autoPlay
-                    loop
-                    muted
-                    playsInline
-                    preload="auto"
-                    className="w-full h-full object-cover select-none"
-                  />
-                  {isPlaying && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void handleMainPlayToggle();
-                      }}
-                      className="absolute bottom-3 left-3 z-20 flex items-center gap-2 bg-black/70 hover:bg-black/85 backdrop-blur-xs text-white px-3 py-1.5 rounded-full text-[11px] font-bold border border-white/25 shadow-md cursor-pointer"
-                    >
-                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                      <span>브리핑 재생 중 · 탭하여 정지</span>
-                    </button>
-                  )}
-                </div>
-              ) : (
-                /* Custom uploaded static portrait with breathing/sway/nod + SVG lip-sync */
+              <div
+                className={cn("w-full h-full relative", isPlaying && "cursor-pointer")}
+                onClick={() => {
+                  if (isPlaying) void handleMainPlayToggle();
+                }}
+              >
+                {/* Built-in / uploaded portrait with breathing, sway, nod + soft mouth motion */}
                 <div className={cn("w-full h-full relative", isMotionActive && "avatar-breathe-active")}>
                   <div className={cn("w-full h-full relative", isMotionActive && "avatar-sway-active")}>
                     <div className={cn("w-full h-full relative", isMotionActive && "avatar-nod-active")}>
                       <img
-                        src={image}
+                        src={avatarImageSrc}
                         className="w-full h-full object-cover select-none"
-                        alt="Avatar Player"
+                        alt={isDefaultAvatar ? "AI 여성 설계사 아바타" : "Avatar Player"}
                         referrerPolicy="no-referrer"
                       />
 
@@ -411,7 +365,11 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
                             className="absolute inset-[-20%] bg-black/30 blur-2xl rounded-[50%]"
                           />
 
-                          <svg viewBox="0 0 100 60" className="w-full h-full drop-shadow-md overflow-visible">
+                          <svg
+                            viewBox="0 0 100 60"
+                            className="w-full h-full overflow-visible"
+                            style={{ filter: 'blur(0.6px) drop-shadow(0 1px 2px rgba(0,0,0,0.25))' }}
+                          >
                             <path
                               ref={mouthInnerPathRef}
                               d="M 10,30 Q 50,30 90,30 Q 50,30 10,30"
@@ -419,24 +377,16 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
                               fillOpacity="0"
                             />
                             <path
-                              ref={mouthTeethPathRef}
-                              d="M 25,30 Q 50,32 75,30 L 75,28 Q 50,26 25,28 Z"
-                              fill="white"
-                              style={{ opacity: 0 }}
-                            />
-                            <path
                               ref={mouthLowerLipRef}
                               d="M 10,30 Q 50,30 90,30 Q 50,30 10,30"
-                              fill="#ff3d71"
-                              stroke="#b21f44"
-                              strokeWidth="0.5"
+                              fill="#b8606a"
+                              fillOpacity="0.55"
                             />
                             <path
                               ref={mouthUpperLipRef}
                               d="M 10,30 Q 50,30 90,30 Q 50,30 10,30"
-                              fill="#ff5e8c"
-                              stroke="#b21f44"
-                              strokeWidth="0.5"
+                              fill="#aa5c64"
+                              fillOpacity="0.4"
                             />
                           </svg>
                         </div>
@@ -444,7 +394,21 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
                     </div>
                   </div>
                 </div>
-              )}
+
+                {isPlaying && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleMainPlayToggle();
+                    }}
+                    className="absolute bottom-3 left-3 z-20 flex items-center gap-2 bg-black/70 hover:bg-black/85 backdrop-blur-xs text-white px-3 py-1.5 rounded-full text-[11px] font-bold border border-white/25 shadow-md cursor-pointer"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    <span>브리핑 재생 중 · 탭하여 정지</span>
+                  </button>
+                )}
+              </div>
 
               {/* Player Overlays (Visible when not playing) */}
               <AnimatePresence>
@@ -757,9 +721,8 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
             </div>
           </div>
 
-          {/* Mouth position controls (only for custom uploaded static portraits) */}
-          {!isDefaultParrotVideo && (
-            <div className="space-y-3 pt-3 border-t border-[#D8CFC0]">
+          {/* Mouth position controls (fine-tune for the built-in avatar or an uploaded portrait) */}
+          <div className="space-y-3 pt-3 border-t border-[#D8CFC0]">
               <span className="text-[10px] font-bold text-[#302B26] flex items-center gap-1.5">
                 <Settings2 size={12} className="text-[#064E3B]" /> 말하는 입 크기 및 부착 미세 조정
               </span>
@@ -801,9 +764,9 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
                   </div>
                   <input
                     type="range"
-                    min="5"
-                    max="40"
-                    step="1"
+                    min="3"
+                    max="30"
+                    step="0.5"
                     value={mouthWidth}
                     onChange={(e) => setMouthWidth(Number(e.target.value))}
                     className="w-full h-1.5 bg-[#D8CFC0] rounded-lg appearance-none cursor-pointer accent-[#059669]"
@@ -816,9 +779,9 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
                   </div>
                   <input
                     type="range"
-                    min="3"
-                    max="30"
-                    step="1"
+                    min="1"
+                    max="20"
+                    step="0.2"
                     value={mouthHeight}
                     onChange={(e) => setMouthHeight(Number(e.target.value))}
                     className="w-full h-1.5 bg-[#D8CFC0] rounded-lg appearance-none cursor-pointer accent-[#059669]"
@@ -826,19 +789,18 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
                 </div>
               </div>
             </div>
-          )}
 
           {/* Avatar changer */}
           <div className="space-y-2 pt-3 border-t border-[#D8CFC0]">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10px] font-bold text-[#302B26] block">내 전용 캐릭터 이미지로 교환</span>
-              {!isDefaultParrotVideo && onResetDefaultAvatar && (
+              {onResetDefaultAvatar && (
                 <button
                   type="button"
                   onClick={onResetDefaultAvatar}
                   className="text-[10px] font-bold text-[#064E3B] hover:underline cursor-pointer bg-transparent border-none"
                 >
-                  기본 말하는 앵무새 동영상으로 복원
+                  기본 AI 여성 설계사 아바타로 복원
                 </button>
               )}
             </div>
