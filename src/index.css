@@ -1,0 +1,232 @@
+@import "tailwindcss";
+@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400..900;1,400..900&family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&family=Noto+Sans+KR:wght@100..900&display=swap');
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", "Noto Sans KR", "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Playfair Display", "Noto Sans KR", serif;
+
+  --color-primary: #059669;
+  --color-secondary: #302B26;
+  --color-accent: #10B981;
+  --color-bg: #F7F4EC;
+  --color-panel: #E8E0D2;
+  --color-ink: #1C1917;
+}
+
+@layer base {
+  html, body {
+    overflow-y: auto;
+    height: 100%;
+    -webkit-overflow-scrolling: touch;
+    background-color: #F7F4EC;
+    color: #1C1917;
+  }
+  body {
+    @apply bg-[#F7F4EC] text-[#1C1917] antialiased;
+    font-family: var(--font-sans);
+  }
+}
+
+@layer components {
+  .vibrant-panel {
+    @apply bg-[#E8E0D2] border border-[#D8CFC0] rounded-3xl shadow-[0_6px_24px_rgba(15,23,42,0.10)] relative p-6 sm:p-8 text-[#1C1917];
+  }
+
+  .vibrant-button-primary {
+    @apply bg-[#059669] hover:bg-[#047857] text-white px-6 py-3.5 rounded-xl text-sm font-extrabold border-none shadow-[0_6px_18px_rgba(5,150,105,0.22)] transition-all active:scale-[0.99];
+  }
+
+  .vibrant-button-accent {
+    @apply bg-[#D1FAE5] hover:bg-[#A7F3D0] text-[#064E3B] px-5 py-3 rounded-xl text-sm font-bold border border-[#059669]/40 transition-all;
+  }
+
+  .upload-dashed {
+    @apply border-2 border-dashed border-[#A3988B] hover:border-[#059669] rounded-2xl flex flex-col items-center justify-center p-6 text-center transition-colors bg-[#EFE9DC];
+  }
+}
+
+/* Calm Architectural Studio Toned Gray System */
+.arch-card {
+  background-color: #E8E0D2;
+  border-radius: 24px;
+  border: 1px solid #D8CFC0;
+  box-shadow: 0 6px 24px rgba(15, 23, 42, 0.10);
+  transition: border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  position: relative;
+  color: #1C1917;
+}
+
+.arch-card-ivory {
+  background-color: #E8E0D2;
+  border-radius: 24px;
+  border: 1px solid #D8CFC0;
+  box-shadow: 0 6px 24px rgba(15, 23, 42, 0.10);
+  transition: border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  position: relative;
+  color: #1C1917;
+}
+.arch-card-ivory:hover {
+  border-color: #A3988B;
+}
+
+.arch-card-inner {
+  background-color: #EFE9DC;
+  border-radius: 18px;
+  border: 1px solid #D8CFC0;
+  color: #1C1917;
+}
+
+.arch-blueprint-grid {
+  background-image:
+    linear-gradient(to right, rgba(5, 150, 105, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(5, 150, 105, 0.06) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+/* Form input consistency */
+input[type="text"], input[type="number"], input[type="date"], select, textarea {
+  background-color: #EFE9DC;
+  color: #1C1917;
+  border-color: #D8CFC0;
+  transition: border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+input[type="text"]:focus, input[type="number"]:focus, input[type="date"]:focus, select:focus, textarea:focus {
+  border-color: #059669;
+  box-shadow: 0 0 0 2px rgba(5, 150, 105, 0.22);
+  outline: none;
+}
+
+input::placeholder, textarea::placeholder {
+  color: #302B26;
+}
+
+input[type="range"] {
+  accent-color: #059669;
+}
+
+/* Table Gray Theme Styling */
+table {
+  color: #1C1917;
+  font-variant-numeric: tabular-nums;
+}
+table th {
+  background-color: #6E655D;
+  color: #FAF8F5;
+  border-color: #A3988B;
+}
+table td {
+  border-color: #D8CFC0;
+  color: #1C1917;
+}
+table tr:hover td {
+  background-color: #EFE9DC;
+}
+
+/* Subtle gray scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #F7F4EC;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #D8CFC0;
+  border-radius: 10px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #A3988B;
+}
+
+button {
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Avatar Live Motion Keyframes (CSS transform/opacity only) */
+@keyframes avatarBreathe {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.012);
+  }
+}
+
+@keyframes avatarHeadNod {
+  0%, 100% {
+    transform: rotate(calc(-1deg * var(--nod-amp, 1.2)));
+  }
+  50% {
+    transform: rotate(calc(1deg * var(--nod-amp, 1.2)));
+  }
+}
+
+@keyframes avatarBodySway {
+  0%, 100% {
+    transform: translateX(-2px) rotate(-0.6deg);
+  }
+  50% {
+    transform: translateX(2px) rotate(0.6deg);
+  }
+}
+
+@keyframes avatarEyeBlink {
+  0% {
+    opacity: 0;
+    transform: scaleY(0.05);
+  }
+  45% {
+    opacity: 0.96;
+    transform: scaleY(1);
+  }
+  55% {
+    opacity: 0.96;
+    transform: scaleY(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleY(0.05);
+  }
+}
+
+.avatar-breathe-active {
+  animation: avatarBreathe 3.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.avatar-nod-active {
+  animation: avatarHeadNod 4.5s ease-in-out infinite;
+  transform-origin: 50% 45%;
+  will-change: transform;
+}
+
+.avatar-sway-active {
+  animation: avatarBodySway 6s ease-in-out infinite;
+  transform-origin: 50% 75%;
+  will-change: transform;
+}
+
+.avatar-eyelid-blink {
+  animation: avatarEyeBlink 120ms ease-in-out forwards;
+  transform-origin: top center;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+  .avatar-breathe-active,
+  .avatar-nod-active,
+  .avatar-sway-active,
+  .avatar-eyelid-blink {
+    animation: none !important;
+    transform: none !important;
+  }
+}
+

@@ -1,0 +1,6 @@
+{
+  "name": "건축도면 자동설계",
+  "description": "건축 도면과 건물의 전경 사진을 분석하여 평면도, 입면도, 계통도를 매핑하고 자동으로 시공 및 건설 견적서 명세를 산출해 주는 스마트 AI 아바타 도우미",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API", "Image Analysis", "Audio Synthesis", "Lip Sync Animation"]
+}

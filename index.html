@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>건축도면 자동설계</title>
+    <meta name="description" content="건축 도면과 건물의 전경 사진을 분석하여 평면도, 입면도, 계통도를 매핑하고 자동으로 시공 및 건설 견적서 명세를 산출해 주는 스마트 AI 설계 도우미" />
+    <meta property="og:title" content="건축도면 자동설계" />
+    <meta property="og:description" content="AI 도면 3D 변환, 2026 정부고시 표준품셈 스마트 견적, 건축 홍보 동영상 제작 및 아바타 브리핑 플랫폼" />
+    <meta name="theme-color" content="#D5D9E0" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="건축자동설계" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
+    <link rel="icon" type="image/png" href="/pwa-192x192.png?v=2" />
+    <link rel="manifest" href="/manifest.json?v=2" />
+    <script>
+      if ('serviceWorker' in navigator && window.self === window.top) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('/sw.js?v=4')
+            .then((reg) => {
+              reg.update().catch(() => {});
+            })
+            .catch((err) => {
+              console.warn('Service Worker notice:', err);
+            });
+        });
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
