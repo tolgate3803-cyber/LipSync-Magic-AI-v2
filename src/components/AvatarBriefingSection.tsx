@@ -672,7 +672,7 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
             <span className="text-[10px] font-semibold text-[#302B26] flex items-center gap-1.5 text-left">
               <span className="w-1.5 h-1.5 rounded-full bg-[#059669]" />
               {usedOriginalSoundFallback
-                ? 'AI 음성 연결 전이라 아바타 영상에 담긴 설계사 원음으로 브리핑합니다 · 입·고개·손짓 실시간 재생 중'
+                ? 'AI 음성 연결 전 · 아바타 원음으로 브리핑 중'
                 : '실제 설계사 아바타 영상 · 브리핑 재생 시 입·고개·손짓이 반복 재생됩니다'}
             </span>
             <button
