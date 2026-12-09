@@ -291,7 +291,8 @@ app.get("/api/bids", async (req, res) => {
     const upstream = await fetch(url, { signal: controller.signal, headers: { Accept: "application/json" } });
     const body = await upstream.text();
     const contentType = upstream.headers.get("content-type") || "";
-    res.status(upstream.ok ? 200 : 502);
+    // 본문을 받았다면 그 안의 서비스 오류 메시지(인증키 오류 등)를 화면에서 그대로 보여줄 수 있도록 200으로 전달한다.
+    res.status(200);
     res.setHeader("Content-Type", contentType.includes("json") ? "application/json; charset=utf-8" : "text/xml; charset=utf-8");
     res.setHeader("Cache-Control", "no-store");
     return res.send(body);

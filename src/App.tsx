@@ -4107,7 +4107,7 @@ export default function App() {
                       : "text-[#302B26] hover:text-[#1C1917] hover:bg-[#F7F4EC] bg-transparent border-transparent"
                   }`}
                 >
-                  🛠️ 순수 공사비 내역 (7대 공정)
+                  🛠️ 순수 공사비 내역 (8대 공정)
                 </button>
                 <button
                   type="button"
@@ -4169,8 +4169,8 @@ export default function App() {
                                 <option value="칸막이공사">4. 칸막이공사</option>
                                 <option value="창호공사">5. 창호공사</option>
                                 <option value="기계및배관공사">6. 기계및배관공사</option>
-                                <option value="인테리어공사">7. 인테리어공사</option>
-                                <option value="전기및소방공사">8. 전기및소방공사</option>
+                                <option value="전기및소방공사">7. 전기및소방공사</option>
+                                <option value="인테리어공사">8. 인테리어공사</option>
                               </select>
                             </td>
                             <td className="py-2.5 px-3">
@@ -4269,8 +4269,8 @@ export default function App() {
                               <option value="칸막이공사">4. 칸막이공사</option>
                               <option value="창호공사">5. 창호공사</option>
                               <option value="기계및배관공사">6. 기계및배관공사</option>
-                              <option value="인테리어공사">7. 인테리어공사</option>
-                              <option value="전기및소방공사">8. 전기및소방공사</option>
+                              <option value="전기및소방공사">7. 전기및소방공사</option>
+                              <option value="인테리어공사">8. 인테리어공사</option>
                             </select>
                           </div>
                           <button
