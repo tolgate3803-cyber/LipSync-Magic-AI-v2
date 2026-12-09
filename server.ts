@@ -251,6 +251,61 @@ function formatGeminiError(error: any): string {
 }
 
 // API endpoint for building photo analysis
+// ==========================================================
+// 나라장터(G2B) 입찰공고 조회 프록시 — 인증키는 서버 환경변수에만 둔다.
+//   G2B_API_KEY (또는 DATA_GO_KR_SERVICE_KEY)가 설정되어 있으면 방문자는 키 없이 조회된다.
+//   설정이 없으면 방문자가 브라우저에 저장한 키를 그대로 전달받아 대신 호출한다.
+// ==========================================================
+const G2B_PROXY_ENDPOINTS: Record<string, string> = {
+  cnstwk: "https://apis.data.go.kr/1230000/ad/BidPublicInfoService02/getBidPblancListInfoCnstwk02",
+  servc: "https://apis.data.go.kr/1230000/ad/BidPublicInfoService02/getBidPblancListInfoServc02",
+};
+
+app.get("/api/bids", async (req, res) => {
+  const biz = String(req.query.biz || "cnstwk");
+  const endpoint = G2B_PROXY_ENDPOINTS[biz] || G2B_PROXY_ENDPOINTS.cnstwk;
+  const envKey = String(
+    process.env.G2B_API_KEY || process.env.DATA_GO_KR_SERVICE_KEY || process.env.BID_API_KEY || ""
+  ).trim();
+  const clientKey = String(req.query.serviceKey || "").trim();
+  const key = envKey || clientKey;
+  if (!key) {
+    return res.status(400).json({
+      code: "NO_KEY",
+      message: "공공데이터포털 인증키가 아직 연결되지 않았습니다. 아래 [API 키 입력]에서 무료 인증키를 넣어 주세요.",
+    });
+  }
+
+  const params = new URLSearchParams();
+  for (const name of ["pageNo", "numOfRows", "inqryDiv", "inqryBgnDt", "inqryEndDt", "bidNtceNm", "type"]) {
+    const value = req.query[name];
+    if (typeof value === "string" && value.trim()) params.set(name, value.trim());
+  }
+  // 일반인증키(Encoding)는 그대로, Decoding 키는 인코딩해서 붙인다.
+  const keyParam = /%[0-9A-Fa-f]{2}/.test(key) ? key : encodeURIComponent(key);
+  const url = `${endpoint}?${params.toString()}&serviceKey=${keyParam}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+  try {
+    const upstream = await fetch(url, { signal: controller.signal, headers: { Accept: "application/json" } });
+    const body = await upstream.text();
+    const contentType = upstream.headers.get("content-type") || "";
+    res.status(upstream.ok ? 200 : 502);
+    res.setHeader("Content-Type", contentType.includes("json") ? "application/json; charset=utf-8" : "text/xml; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+    return res.send(body);
+  } catch (err: any) {
+    console.error("[G2B Proxy] failed:", err?.message || err);
+    return res.status(502).json({
+      code: "UPSTREAM_FAIL",
+      message: "공공데이터포털에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.",
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
 app.post("/api/analyze-building", async (req, res) => {
   try {
     const { base64Image } = req.body;
@@ -1229,163 +1284,133 @@ app.post("/api/download-excel", (req, res) => {
       dashboardWorksheet[getColLetter(colIdx) + "13"] = { t: "s", v: h };
     });
 
-    dashboardWorksheet["A14"] = { t: "n", v: 1 };
-    dashboardWorksheet["B14"] = { t: "s", v: "1.토목공사" };
-    dashboardWorksheet["C14"] = { f: "SUMPRODUCT('건축공사비자동계산'!E5:E7, '건축공사비자동계산'!F5:F7)" };
-    dashboardWorksheet["D14"] = { f: "SUMPRODUCT('건축공사비자동계산'!E5:E7, '건축공사비자동계산'!H5:H7)" };
-    dashboardWorksheet["E14"] = { f: "SUMPRODUCT('건축공사비자동계산'!E5:E7, '건축공사비자동계산'!G5:G7)" };
-    dashboardWorksheet["F14"] = { f: "C14+D14+E14" };
-    dashboardWorksheet["G14"] = { t: "s", v: "토목공사도면 기반 터파기 및 사토" };
+    const scopeDays = (keys: string[], days: number) => (selectedScope === "all" || keys.includes(selectedScope) ? days : 0);
 
-    dashboardWorksheet["A15"] = { t: "n", v: 2 };
-    dashboardWorksheet["B15"] = { t: "s", v: "2.기초공사" };
-    dashboardWorksheet["C15"] = { f: "SUMPRODUCT('건축공사비자동계산'!E8:E13, '건축공사비자동계산'!F8:F13)" };
-    dashboardWorksheet["D15"] = { f: "SUMPRODUCT('건축공사비자동계산'!E8:E13, '건축공사비자동계산'!H8:H13)" };
-    dashboardWorksheet["E15"] = { f: "SUMPRODUCT('건축공사비자동계산'!E8:E13, '건축공사비자동계산'!G8:G13)" };
-    dashboardWorksheet["F15"] = { f: "C15+D15+E15" };
-    dashboardWorksheet["G15"] = { t: "s", v: "지하층 및 지상층 구조 골조 공사" };
+    // 공정 8분류 — '건축공사비자동계산' 시트의 실제 행 구간과 1:1로 맞춘다.
+    const categoryRows: { no: number; name: string; from: number; to: number; note: string; days: number }[] = [
+      { no: 1, name: "1.토목공사", from: 5, to: 9, note: "토목공사도면 기반 터파기 및 사토", days: 18 },
+      { no: 2, name: "2.기초공사", from: 10, to: 20, note: "지하층 및 지상층 구조 골조 공사", days: 18 },
+      { no: 3, name: "3.방수공사", from: 21, to: 25, note: "각층 실내 방수 및 최상층 옥상 우레탄 방수", days: 0 },
+      { no: 4, name: "4.칸막이공사", from: 26, to: 28, note: "철근 콘크리트 및 가설 칸막이 벽체", days: 0 },
+      { no: 5, name: "5.창호공사", from: 29, to: 34, note: "시스템 이중창 및 방화문 설치", days: 25 },
+      { no: 6, name: "6.기계및배관공사", from: 35, to: 40, note: "공조실, 기계실, 냉각탑 및 위생배관", days: 35 },
+      { no: 7, name: "7.전기및소방공사", from: 41, to: 45, note: "전등·전열·동력 케이블 배선 및 난연 전선관", days: 0 },
+      { no: 8, name: "8.인테리어공사", from: 46, to: 48, note: "각 호실 내부 인테리어 및 바닥/조명 마감", days: 35 }
+    ];
 
-    dashboardWorksheet["A16"] = { t: "n", v: 3 };
-    dashboardWorksheet["B16"] = { t: "s", v: "3.방수공사" };
-    dashboardWorksheet["C16"] = { f: "SUMPRODUCT('건축공사비자동계산'!E14:E16, '건축공사비자동계산'!F14:F16)" };
-    dashboardWorksheet["D16"] = { f: "SUMPRODUCT('건축공사비자동계산'!E14:E16, '건축공사비자동계산'!H14:H16)" };
-    dashboardWorksheet["E16"] = { f: "SUMPRODUCT('건축공사비자동계산'!E14:E16, '건축공사비자동계산'!G14:G16)" };
-    dashboardWorksheet["F16"] = { f: "C16+D16+E16" };
-    dashboardWorksheet["G16"] = { t: "s", v: "각층 실내 방수 및 최상층 옥상 우레탄 방수" };
+    categoryRows.forEach((c, idx) => {
+      const r = 14 + idx;
+      dashboardWorksheet[`A${r}`] = { t: "n", v: c.no };
+      dashboardWorksheet[`B${r}`] = { t: "s", v: c.name };
+      dashboardWorksheet[`C${r}`] = { f: `SUMPRODUCT('건축공사비자동계산'!E${c.from}:E${c.to}, '건축공사비자동계산'!F${c.from}:F${c.to})` };
+      dashboardWorksheet[`D${r}`] = { f: `SUMPRODUCT('건축공사비자동계산'!E${c.from}:E${c.to}, '건축공사비자동계산'!H${c.from}:H${c.to})` };
+      dashboardWorksheet[`E${r}`] = { f: `SUMPRODUCT('건축공사비자동계산'!E${c.from}:E${c.to}, '건축공사비자동계산'!G${c.from}:G${c.to})` };
+      dashboardWorksheet[`F${r}`] = { f: `C${r}+D${r}+E${r}` };
+      dashboardWorksheet[`G${r}`] = { t: "s", v: c.note };
+    });
 
-    dashboardWorksheet["A17"] = { t: "n", v: 4 };
-    dashboardWorksheet["B17"] = { t: "s", v: "4.칸막이공사" };
-    dashboardWorksheet["C17"] = { f: "SUMPRODUCT('건축공사비자동계산'!E17:E19, '건축공사비자동계산'!F17:F19)" };
-    dashboardWorksheet["D17"] = { f: "SUMPRODUCT('건축공사비자동계산'!E17:E19, '건축공사비자동계산'!H17:H19)" };
-    dashboardWorksheet["E17"] = { f: "SUMPRODUCT('건축공사비자동계산'!E17:E19, '건축공사비자동계산'!G17:G19)" };
-    dashboardWorksheet["F17"] = { f: "C17+D17+E17" };
-    dashboardWorksheet["G17"] = { t: "s", v: "철근 콘크리트 및 가설 칸막이 벽체" };
-
-    dashboardWorksheet["A18"] = { t: "n", v: 5 };
-    dashboardWorksheet["B18"] = { t: "s", v: "5.창호공사" };
-    dashboardWorksheet["C18"] = { f: "SUMPRODUCT('건축공사비자동계산'!E20:E23, '건축공사비자동계산'!F20:F23)" };
-    dashboardWorksheet["D18"] = { f: "SUMPRODUCT('건축공사비자동계산'!E20:E23, '건축공사비자동계산'!H20:H23)" };
-    dashboardWorksheet["E18"] = { f: "SUMPRODUCT('건축공사비자동계산'!E20:E23, '건축공사비자동계산'!G20:G23)" };
-    dashboardWorksheet["F18"] = { f: "C18+D18+E18" };
-    dashboardWorksheet["G18"] = { t: "s", v: "시스템 이중창 및 방화문 설치" };
-
-    dashboardWorksheet["A19"] = { t: "n", v: 6 };
-    dashboardWorksheet["B19"] = { t: "s", v: "6.기계및배관공사" };
-    dashboardWorksheet["C19"] = { f: "SUMPRODUCT('건축공사비자동계산'!E24:E27, '건축공사비자동계산'!F24:F27)" };
-    dashboardWorksheet["D19"] = { f: "SUMPRODUCT('건축공사비자동계산'!E24:E27, '건축공사비자동계산'!H24:H27)" };
-    dashboardWorksheet["E19"] = { f: "SUMPRODUCT('건축공사비자동계산'!E24:E27, '건축공사비자동계산'!G24:G27)" };
-    dashboardWorksheet["F19"] = { f: "C19+D19+E19" };
-    dashboardWorksheet["G19"] = { t: "s", v: "공조실, 기계실, 냉각탑 및 위생배관" };
-
-    dashboardWorksheet["A20"] = { t: "n", v: 7 };
-    dashboardWorksheet["B20"] = { t: "s", v: "7.인테리어공사" };
-    dashboardWorksheet["C20"] = { f: "SUMPRODUCT('건축공사비자동계산'!E28:E30, '건축공사비자동계산'!F28:F30)" };
-    dashboardWorksheet["D20"] = { f: "SUMPRODUCT('건축공사비자동계산'!E28:E30, '건축공사비자동계산'!H28:H30)" };
-    dashboardWorksheet["E20"] = { f: "SUMPRODUCT('건축공사비자동계산'!E28:E30, '건축공사비자동계산'!G28:G30)" };
-    dashboardWorksheet["F20"] = { f: "C20+D20+E20" };
-    dashboardWorksheet["G20"] = { t: "s", v: "각 호실 내부 인테리어 및 바닥/조명 마감" };
-
-    dashboardWorksheet["A21"] = { t: "s", v: "소계" };
-    dashboardWorksheet["C21"] = { f: "SUM(C14:C20)" };
-    dashboardWorksheet["D21"] = { f: "SUM(D14:D20)" };
-    dashboardWorksheet["E21"] = { f: "SUM(E14:E20)" };
-    dashboardWorksheet["F21"] = { f: "SUM(F14:F20)" };
+    // 소계 (8개 공정 합계)
+    dashboardWorksheet["A22"] = { t: "s", v: "소계" };
+    dashboardWorksheet["C22"] = { f: "SUM(C14:C21)" };
+    dashboardWorksheet["D22"] = { f: "SUM(D14:D21)" };
+    dashboardWorksheet["E22"] = { f: "SUM(E14:E21)" };
+    dashboardWorksheet["F22"] = { f: "SUM(F14:F21)" };
 
     // Section 3: 비목별 집계 (Cost item Breakdown)
-    dashboardWorksheet["A24"] = { t: "s", v: "[ 비목별 집계 ]" };
+    dashboardWorksheet["A25"] = { t: "s", v: "[ 비목별 집계 ]" };
     const breakHeaders = ["비목", "금액", "구성비(%)", "비고"];
     breakHeaders.forEach((h, colIdx) => {
-      dashboardWorksheet[getColLetter(colIdx + 1) + "25"] = { t: "s", v: h };
+      dashboardWorksheet[getColLetter(colIdx + 1) + "26"] = { t: "s", v: h };
     });
 
-    dashboardWorksheet["B26"] = { t: "s", v: "자재비" };
-    dashboardWorksheet["C26"] = { f: "C21" };
-    dashboardWorksheet["D26"] = { f: "C26/$C$29*100" };
-    dashboardWorksheet["E26"] = { t: "s", v: "자재 소요 비용 소계" };
+    dashboardWorksheet["B27"] = { t: "s", v: "자재비" };
+    dashboardWorksheet["C27"] = { f: "C22" };
+    dashboardWorksheet["D27"] = { f: "C27/$C$30*100" };
+    dashboardWorksheet["E27"] = { t: "s", v: "자재 소요 비용 소계" };
 
-    dashboardWorksheet["B27"] = { t: "s", v: "장비비" };
-    dashboardWorksheet["C27"] = { f: "D21" };
-    dashboardWorksheet["D27"] = { f: "C27/$C$29*100" };
-    dashboardWorksheet["E27"] = { t: "s", v: "중장비 가동 비용 소계" };
+    dashboardWorksheet["B28"] = { t: "s", v: "장비비" };
+    dashboardWorksheet["C28"] = { f: "D22" };
+    dashboardWorksheet["D28"] = { f: "C28/$C$30*100" };
+    dashboardWorksheet["E28"] = { t: "s", v: "중장비 가동 비용 소계" };
 
-    dashboardWorksheet["B28"] = { t: "s", v: "인력비" };
-    dashboardWorksheet["C28"] = { f: "E21" };
-    dashboardWorksheet["D28"] = { f: "C28/$C$29*100" };
-    dashboardWorksheet["E28"] = { t: "s", v: "기능공 및 일반 노동비" };
+    dashboardWorksheet["B29"] = { t: "s", v: "인력비" };
+    dashboardWorksheet["C29"] = { f: "E22" };
+    dashboardWorksheet["D29"] = { f: "C29/$C$30*100" };
+    dashboardWorksheet["E29"] = { t: "s", v: "기능공 및 일반 노동비" };
 
-    dashboardWorksheet["B29"] = { t: "s", v: "합계" };
-    dashboardWorksheet["C29"] = { f: "SUM(C26:C28)" };
-    dashboardWorksheet["D29"] = { f: "SUM(D26:D28)" };
-    dashboardWorksheet["E29"] = { t: "s", v: "100.00%" };
+    dashboardWorksheet["B30"] = { t: "s", v: "합계" };
+    dashboardWorksheet["C30"] = { f: "SUM(C27:C29)" };
+    dashboardWorksheet["D30"] = { f: "SUM(D27:D29)" };
+    dashboardWorksheet["E30"] = { t: "s", v: "100.00%" };
 
     // Section 4: 간접비 및 최종 공사비
-    dashboardWorksheet["A31"] = { t: "s", v: "[ 간접비 및 최종 공사비 ]" };
+    dashboardWorksheet["A32"] = { t: "s", v: "[ 간접비 및 최종 공사비 ]" };
     const finalHeaders = ["항목", "요율(%)", "금액", "비고"];
     finalHeaders.forEach((h, colIdx) => {
-      dashboardWorksheet[getColLetter(colIdx + 1) + "32"] = { t: "s", v: h };
+      dashboardWorksheet[getColLetter(colIdx + 1) + "33"] = { t: "s", v: h };
     });
 
-    dashboardWorksheet["B33"] = { t: "s", v: "직접공사비" };
-    dashboardWorksheet["D33"] = { f: "F21" };
-    dashboardWorksheet["E33"] = { t: "s", v: "공정별 총직접공사비 합계" };
+    dashboardWorksheet["B34"] = { t: "s", v: "직접공사비" };
+    dashboardWorksheet["D34"] = { f: "F22" };
+    dashboardWorksheet["E34"] = { t: "s", v: "공정별 총직접공사비 합계" };
 
-    dashboardWorksheet["B34"] = { t: "s", v: "4대보험료 (노무비의 8.5%)" };
-    dashboardWorksheet["D34"] = { f: "'건축공사비자동계산'!I35" };
-    dashboardWorksheet["E34"] = { t: "s", v: "노무비의 8.5% 자동 반영" };
+    dashboardWorksheet["B35"] = { t: "s", v: "4대보험료 (노무비의 8.5%)" };
+    dashboardWorksheet["D35"] = { f: "'건축공사비자동계산'!I53" };
+    dashboardWorksheet["E35"] = { t: "s", v: "노무비의 8.5% 자동 반영" };
 
-    dashboardWorksheet["B35"] = { t: "s", v: "공구손료 (노무비의 3.0%)" };
-    dashboardWorksheet["D35"] = { f: "'건축공사비자동계산'!I34" };
-    dashboardWorksheet["E35"] = { t: "s", v: "소형 전동 공구 감가소모비" };
+    dashboardWorksheet["B36"] = { t: "s", v: "공구손료 (노무비의 3.0%)" };
+    dashboardWorksheet["D36"] = { f: "'건축공사비자동계산'!I52" };
+    dashboardWorksheet["E36"] = { t: "s", v: "소형 전동 공구 감가소모비" };
 
-    dashboardWorksheet["B36"] = { t: "s", v: "일반관리비" };
-    dashboardWorksheet["C36"] = { t: "n", v: 5.0 };
-    dashboardWorksheet["D36"] = { f: "D33*C36/100" };
-    dashboardWorksheet["E36"] = { t: "s", v: "간접 운영 및 일반 운영비" };
+    dashboardWorksheet["B37"] = { t: "s", v: "일반관리비" };
+    dashboardWorksheet["C37"] = { t: "n", v: 5.0 };
+    dashboardWorksheet["D37"] = { f: "D34*C37/100" };
+    dashboardWorksheet["E37"] = { t: "s", v: "간접 운영 및 일반 운영비" };
 
-    dashboardWorksheet["B37"] = { t: "s", v: "이윤" };
-    dashboardWorksheet["C37"] = { t: "n", v: 10.0 };
-    dashboardWorksheet["D37"] = { f: "(D33+D34+D35+D36)*C37/100" };
-    dashboardWorksheet["E37"] = { t: "s", v: "시공사 적정이윤 보장" };
-
-    dashboardWorksheet["B38"] = { t: "s", v: "부가가치세 (VAT)" };
+    dashboardWorksheet["B38"] = { t: "s", v: "이윤" };
     dashboardWorksheet["C38"] = { t: "n", v: 10.0 };
-    dashboardWorksheet["D38"] = { f: includeVAT ? "(D33+D34+D35+D36+D37)*C38/100" : "0" };
-    dashboardWorksheet["E38"] = { t: "s", v: "부가가치세 10% 자동 반영" };
+    dashboardWorksheet["D38"] = { f: "(D34+D35+D36+D37)*C38/100" };
+    dashboardWorksheet["E38"] = { t: "s", v: "시공사 적정이윤 보장" };
 
-    dashboardWorksheet["B39"] = { t: "s", v: "① 순수 공사비 예정금액" };
-    dashboardWorksheet["D39"] = { f: "D33+D34+D35+D36+D37+D38" };
-    dashboardWorksheet["E39"] = { t: "s", v: "최종 산출 공사비 총합" };
+    dashboardWorksheet["B39"] = { t: "s", v: "부가가치세 (VAT)" };
+    dashboardWorksheet["C39"] = { t: "n", v: 10.0 };
+    dashboardWorksheet["D39"] = { f: includeVAT ? "(D34+D35+D36+D37+D38)*C39/100" : "0" };
+    dashboardWorksheet["E39"] = { t: "s", v: "부가가치세 10% 자동 반영" };
 
-    dashboardWorksheet["B40"] = { t: "s", v: "② 부대비용 및 제세공과금 합계" };
-    dashboardWorksheet["D40"] = { f: `'8.부대비용 및 제세공과금'!G${softCostTotalRow}` };
-    dashboardWorksheet["E40"] = { t: "s", v: "인허가비, 설계/감리비, 예비비 등 부대비용" };
+    dashboardWorksheet["B40"] = { t: "s", v: "① 순수 공사비 예정금액" };
+    dashboardWorksheet["D40"] = { f: "D34+D35+D36+D37+D38+D39" };
+    dashboardWorksheet["E40"] = { t: "s", v: "최종 산출 공사비 총합" };
 
-    dashboardWorksheet["B42"] = { t: "s", v: "🏢 종합 총 사업 비용 (① + ②)" };
-    dashboardWorksheet["D42"] = { f: "D39+D40" };
-    dashboardWorksheet["E42"] = { t: "s", v: "순수공사비 + 부대비용 종합 합계" };
+    dashboardWorksheet["B41"] = { t: "s", v: "② 부대비용 및 제세공과금 합계" };
+    dashboardWorksheet["D41"] = { f: `'9.부대비용 및 제세공과금'!G${softCostTotalRow}` };
+    dashboardWorksheet["E41"] = { t: "s", v: "인허가비, 설계/감리비, 예비비 등 부대비용" };
+
+    dashboardWorksheet["B43"] = { t: "s", v: "🏢 종합 총 사업 비용 (① + ②)" };
+    dashboardWorksheet["D43"] = { f: "D40+D41" };
+    dashboardWorksheet["E43"] = { t: "s", v: "순수공사비 + 부대비용 종합 합계" };
 
     // Section 5: 공사 기간 추정
-    dashboardWorksheet["A44"] = { t: "s", v: "[ 공사 기간 추정 ]" };
+    dashboardWorksheet["A45"] = { t: "s", v: "[ 공사 기간 추정 ]" };
     const schedHeaders = ["공정", "예상일수(일)", "비고"];
     schedHeaders.forEach((h, colIdx) => {
-      dashboardWorksheet[getColLetter(colIdx + 1) + "45"] = { t: "s", v: h };
+      dashboardWorksheet[getColLetter(colIdx + 1) + "46"] = { t: "s", v: h };
     });
 
-    dashboardWorksheet["B46"] = { t: "s", v: "토목 및 기초공사" };
-    dashboardWorksheet["C46"] = { t: "n", v: selectedScope === "all" || selectedScope === "earthwork" || selectedScope === "foundation" ? 18 : 0 };
-    dashboardWorksheet["D46"] = { t: "s", v: "굴삭기 운반 및 콘크리트 양생 포함" };
+    dashboardWorksheet["B47"] = { t: "s", v: "토목 및 기초공사" };
+    dashboardWorksheet["C47"] = { t: "n", v: scopeDays(["earthwork", "foundation"], 18) };
+    dashboardWorksheet["D47"] = { t: "s", v: "굴삭기 운반 및 콘크리트 양생 포함" };
 
-    dashboardWorksheet["B47"] = { t: "s", v: "지붕, 외벽 및 창호마감" };
-    dashboardWorksheet["C47"] = { t: "n", v: selectedScope === "all" || selectedScope === "roof" || selectedScope === "exterior" || selectedScope === "windows" ? 25 : 0 };
-    dashboardWorksheet["D47"] = { t: "s", v: "기와 올리기, 세라믹 사이딩 및 창호 글레이징 마감" };
+    dashboardWorksheet["B48"] = { t: "s", v: "지붕, 외벽 및 창호마감" };
+    dashboardWorksheet["C48"] = { t: "n", v: scopeDays(["roof", "exterior", "windows"], 25) };
+    dashboardWorksheet["D48"] = { t: "s", v: "기와 올리기, 세라믹 사이딩 및 창호 글레이징 마감" };
 
-    dashboardWorksheet["B48"] = { t: "s", v: "인테리어 및 기계설비" };
-    dashboardWorksheet["C48"] = { t: "n", v: selectedScope === "all" || selectedScope === "interior" || selectedScope === "mechanical" || selectedScope === "plumbing" ? 35 : 0 };
-    dashboardWorksheet["D48"] = { t: "s", v: "실내 보드 시공 및 배관 기계 조율" };
+    dashboardWorksheet["B49"] = { t: "s", v: "인테리어 및 기계설비" };
+    dashboardWorksheet["C49"] = { t: "n", v: scopeDays(["interior", "mechanical", "plumbing", "electrical"], 35) };
+    dashboardWorksheet["D49"] = { t: "s", v: "실내 보드 시공 및 배관 기계 조율" };
 
-    dashboardWorksheet["B49"] = { t: "s", v: "총 공사기간" };
-    dashboardWorksheet["C49"] = { f: "SUM(C46:C48)" };
-    dashboardWorksheet["D49"] = { t: "s", v: "기상 이변 없을 시 예상 순수 공기" };
+    dashboardWorksheet["B50"] = { t: "s", v: "총 공사기간" };
+    dashboardWorksheet["C50"] = { f: "SUM(C47:C49)" };
+    dashboardWorksheet["D50"] = { t: "s", v: "기상 이변 없을 시 예상 순수 공기" };
 
     dashboardWorksheet["!ref"] = "A1:H50";
     dashboardWorksheet["!cols"] = [
@@ -1685,6 +1710,11 @@ app.post("/api/download-excel", (req, res) => {
             else if (item.id === 'c26') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*2.2, 0)" };
             else if (item.id === 'c27') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*0.85, 0)" };
             else if (item.id === 'c28') ws["D" + rowNum] = { t: "n", v: 1 };
+            else if (item.id === 'e29') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*5, 0)" };
+            else if (item.id === 'e30') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*2, 0)" };
+            else if (item.id === 'e31') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*1, 0)" };
+            else if (item.id === 'e32') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*4, 0)" };
+            else if (item.id === 'e33') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*1.5, 0)" };
             else {
               const qty = typeof item.quantity === "number" ? item.quantity : 1;
               ws["D" + rowNum] = { t: "n", v: qty };
@@ -2318,8 +2348,9 @@ app.post("/api/download-excel", (req, res) => {
     const roofWorksheet = buildDetailedPhaseSheet("roof");
     const windowsWorksheet = buildDynamicProcessSheet("5. 창호공사 상세 산출서", windowsCustom, windowsItems, "windows");
     const mechanicalPlumbingWorksheet = buildDynamicProcessSheet("6. 기계설비 및 배관공사 상세 산출서", mechanicalPlumbingCustom, mechanicalPlumbingItems, "mechanical_plumbing");
-    const interiorWorksheet = buildDynamicProcessSheet("7. 인테리어공사 상세 산출서", interiorCustom, interiorItems, "interior");
-    const softCostWorksheet = buildSoftCostSheet("8. 부대비용 및 제세공과금 상세 내역서", softCostItems);
+    const electricalFireWorksheet = buildDynamicProcessSheet("7. 전기및소방공사 상세 산출서", electricalFireCustom, electricalFireItems, "electrical");
+    const interiorWorksheet = buildDynamicProcessSheet("8. 인테리어공사 상세 산출서", interiorCustom, interiorItems, "interior");
+    const softCostWorksheet = buildSoftCostSheet("9. 부대비용 및 제세공과금 상세 내역서", softCostItems);
     const quantityTakeoffWorksheet = buildQuantityTakeoffSheet();
 
     const vbaConstructionWorksheet = buildVBAConstructionSheet();
@@ -2336,8 +2367,9 @@ app.post("/api/download-excel", (req, res) => {
     XLSX.utils.book_append_sheet(workbook, roofWorksheet, "4.지붕공사");
     XLSX.utils.book_append_sheet(workbook, windowsWorksheet, "5.창호공사");
     XLSX.utils.book_append_sheet(workbook, mechanicalPlumbingWorksheet, "6.기계및배관공사");
-    XLSX.utils.book_append_sheet(workbook, interiorWorksheet, "7.인테리어공사");
-    XLSX.utils.book_append_sheet(workbook, softCostWorksheet, "8.부대비용 및 제세공과금");
+    XLSX.utils.book_append_sheet(workbook, electricalFireWorksheet, "7.전기및소방공사");
+    XLSX.utils.book_append_sheet(workbook, interiorWorksheet, "8.인테리어공사");
+    XLSX.utils.book_append_sheet(workbook, softCostWorksheet, "9.부대비용 및 제세공과금");
 
     // Apply thousands separator format and professional styles (colors, borders, fonts, alignments) to all worksheets
     for (const sheetName of workbook.SheetNames) {
@@ -2374,17 +2406,17 @@ app.post("/api/download-excel", (req, res) => {
 
         // 1. SET EXCEL NUMBER FORMATTING (z property)
         if (sheetName === "종합대시보드") {
-          if (rowNum >= 14 && rowNum <= 21) {
+          if (rowNum >= 14 && rowNum <= 22) {
             if (["C", "D", "E", "F"].includes(colLetter)) {
               cell.z = "#,##0";
             }
-          } else if (rowNum >= 26 && rowNum <= 29) {
+          } else if (rowNum >= 27 && rowNum <= 30) {
             if (colLetter === "C") {
               cell.z = "#,##0";
             } else if (colLetter === "D") {
               cell.z = "0.00\"%\"";
             }
-          } else if (rowNum >= 33 && rowNum <= 42) {
+          } else if (rowNum >= 34 && rowNum <= 43) {
             if (colLetter === "D") {
               cell.z = "#,##0";
             }
@@ -2410,14 +2442,15 @@ app.post("/api/download-excel", (req, res) => {
           sheetName.startsWith("4.") || 
           sheetName.startsWith("5.") || 
           sheetName.startsWith("6.") || 
-          sheetName.startsWith("7.")
+          sheetName.startsWith("7.") ||
+          sheetName.startsWith("8.")
         ) {
           if (rowNum >= 4) {
             if (["E", "F", "G", "H", "I", "J", "K", "L", "M"].includes(colLetter)) {
               cell.z = "#,##0";
             }
           }
-        } else if (sheetName.startsWith("8.")) {
+        } else if (sheetName.startsWith("9.")) {
           if (rowNum >= 5 && ["F", "G"].includes(colLetter)) {
             cell.z = "#,##0";
           }
@@ -2720,7 +2753,14 @@ Return a JSON object with "renderPrompt" and "renderPromptKorean".`
       }
       
       const generatedBuildingBase64 = await generateImageWithFallback(renderPrompt, "16:9", "rendering", style, isHanok ? "단독 주택" : "상업용 빌딩");
-      
+      if (!generatedBuildingBase64) {
+        return res.status(502).json({
+          error: "AI 이미지 생성 서비스에 연결하지 못했습니다. (Gemini API 키가 설정되어 있는지 확인해 주세요) 잠시 후 다시 시도해 주세요.",
+          renderPrompt,
+          renderPromptKorean
+        });
+      }
+
       return res.json({
         success: true,
         renderPrompt,
@@ -2773,6 +2813,12 @@ Return a JSON object with "renderPrompt" and "renderPromptKorean".`
         generateImageWithFallback(floorPlanPrompt, "4:3", "floorplan", "modern", "상업용 빌딩"),
         generateImageWithFallback(elevationPrompt, "4:3", "elevation", "modern", "상업용 빌딩")
       ]);
+      if (!generatedFloorPlan || !generatedElevation) {
+        return res.status(502).json({
+          error: "AI 이미지 생성 서비스에 연결하지 못했습니다. (Gemini API 키가 설정되어 있는지 확인해 주세요) 잠시 후 다시 시도해 주세요.",
+          buildingDescription
+        });
+      }
       
       return res.json({
         success: true,
@@ -2787,32 +2833,21 @@ Return a JSON object with "renderPrompt" and "renderPromptKorean".`
     
   } catch (error: any) {
     console.error("[Blueprint API] Conversion error:", error);
-    // Never fail with 500 error
-    const [fp, el, bd] = await Promise.all([
-      generateImageWithFallback("2D CAD floor plan", "4:3", "floorplan"),
-      generateImageWithFallback("2D CAD elevation", "4:3", "elevation"),
-      generateImageWithFallback("3D building rendering", "16:9", "rendering")
-    ]);
-    return res.json({
-      success: true,
-      buildingDescription: "AI 도면 복원이 완료되었습니다.",
-      renderPrompt: "3D architectural rendering",
-      renderPromptKorean: "AI 3D 복원 완료",
-      buildingImage: bd,
-      floorPlanImage: fp,
-      elevationImage: el
+    // 예전에는 가짜 스톡 사진을 성공인 척 돌려줬지만, 이제는 실패를 그대로 알린다.
+    return res.status(502).json({
+      error: "AI 도면 변환에 실패했습니다. 잠시 후 다시 시도해 주세요. (Gemini API 연결 또는 응답 지연 문제일 수 있습니다)"
     });
   }
 });
 
-// Resilient helper to generate images with fallback to standard placeholder URLs
+// AI 이미지 생성 헬퍼 — 실패하면 가짜 스톡 사진 대신 null을 돌려준다(화면에서 안내 문구 표시).
 async function generateImageWithFallback(
   prompt: string, 
   aspectRatio: string, 
-  fallbackType: "rendering" | "floorplan" | "elevation", 
-  style?: string, 
-  bType?: string
-) {
+  _fallbackType?: "rendering" | "floorplan" | "elevation", 
+  _style?: string, 
+  _bType?: string
+): Promise<string | null> {
   try {
     const response = await ai.models.generateContent({
       model: 'gemini-3.1-flash-lite-image',
@@ -2831,32 +2866,7 @@ async function generateImageWithFallback(
   } catch (err: any) {
     console.warn(`[Gemini Image] Failed to generate image for prompt: "${prompt}". Error:`, err.message || err);
   }
-
-  // Double down on premium style-matched architectural fallbacks
-  const s = (style || "modern").toLowerCase();
-  const bt = (bType || "상업용 빌딩").toLowerCase();
-
-  if (fallbackType === "rendering") {
-    if (bt.includes("주택") || bt.includes("빌라") || bt.includes("하우스")) {
-      if (s.includes("traditional") || s.includes("한옥")) {
-        return "https://images.unsplash.com/photo-1548115184-bc62e3d6295b?auto=format&fit=crop&w=1200&q=80"; // Beautiful traditional Hanok architecture
-      }
-      return "https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1200&q=80"; // Modern residential luxury rendering
-    }
-    // High-rise commercial, office, multiplex
-    if (s.includes("industrial")) {
-      return "https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?auto=format&fit=crop&w=1200&q=80"; // Industrial modern warehouse
-    }
-    return "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=1200&q=80"; // Blue glass skyscraper facade
-  }
-
-  if (fallbackType === "floorplan") {
-    // Return pure 2D CAD blueprint layout (Zero hands, zero desks, zero people)
-    return "https://images.unsplash.com/photo-1503387762-592deb58ef4e?auto=format&fit=crop&w=1200&q=80";
-  }
-
-  // elevation (Return pure 2D schematic architectural outlines, zero hands, zero people)
-  return "https://images.unsplash.com/photo-1513694203232-719a280e022f?auto=format&fit=crop&w=1200&q=80";
+  return null;
 }
 
 // AI Building Design & Auto Blueprint Generation Endpoint
@@ -2947,7 +2957,10 @@ Return ONLY this JSON object.`;
       parsedSpecs,
       buildingImage,
       floorPlanImage,
-      elevationImage
+      elevationImage,
+      imageError: (buildingImage || floorPlanImage || elevationImage)
+        ? null
+        : "AI 이미지 생성 서비스에 연결하지 못해 예시 이미지를 만들지 못했습니다. 견적 산출은 아래 입력값으로 그대로 진행하실 수 있습니다."
     });
 
   } catch (error: any) {
@@ -2964,7 +2977,10 @@ Return ONLY this JSON object.`;
       parsedSpecs: fallbackSpecs,
       buildingImage: bImg,
       floorPlanImage: fpImg,
-      elevationImage: elImg
+      elevationImage: elImg,
+      imageError: (bImg || fpImg || elImg)
+        ? null
+        : "AI 이미지 생성 서비스에 연결하지 못해 예시 이미지를 만들지 못했습니다. 견적 산출은 아래 입력값으로 그대로 진행하실 수 있습니다."
     });
   }
 });
@@ -3010,6 +3026,14 @@ app.post("/api/ai-render-orbit", async (req, res) => {
 
     const imageUrl = await generateImageWithFallback(prompt, "16:9", "rendering", style, buildingType);
 
+    if (!imageUrl) {
+      return res.status(502).json({
+        success: false,
+        error: "AI 3D 회전 렌더링 이미지를 만들지 못했습니다. (Gemini API 연결 확인 필요)",
+        prompt
+      });
+    }
+
     return res.json({
       success: true,
       imageUrl,
@@ -3017,10 +3041,9 @@ app.post("/api/ai-render-orbit", async (req, res) => {
     });
   } catch (error: any) {
     console.error("[AI Render Orbit] Error:", error);
-    return res.json({
-      success: true,
-      imageUrl: "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=1200&q=80",
-      prompt: "3D architectural perspective rendering"
+    return res.status(502).json({
+      success: false,
+      error: "AI 3D 회전 렌더링에 실패했습니다. 잠시 후 다시 시도해 주세요."
     });
   }
 });

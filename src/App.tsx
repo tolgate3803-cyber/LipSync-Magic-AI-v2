@@ -496,7 +496,7 @@ export default function App() {
   const [includeVAT, setIncludeVAT] = useState(true);
 
   // 견적서 발급 도구 상태 (공급자 정보 · 저장 목록)
-  const LS_STORE: any = typeof window !== undefined ? (window as any)[localStorage] : null;
+  const LS_STORE: Storage | null = typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
   const [supplierName, setSupplierName] = useState<string>('');
   const [supplierPhone, setSupplierPhone] = useState<string>('');
   const [supplierAddress, setSupplierAddress] = useState<string>('');
@@ -777,7 +777,7 @@ export default function App() {
     costTier
   ]);
 
-  const syncSpecsToEstimator = (specsToSync?: any, shouldNavigate: boolean = false) => {
+  const syncSpecsToEstimator = (specsToSync?: any, shouldNavigate: boolean = false, silent: boolean = false) => {
     const specs = specsToSync || buildGenSpecs || {
       siteAreaPyeong: 200,
       footprintAreaPyeong: 120,
@@ -844,14 +844,16 @@ export default function App() {
       costTier
     );
 
-    setSyncNotice({
-      visible: true,
-      message: `AI 설계 규격(대지 ${siteSqm}㎡ / 바닥 ${pyung}평 / 지상 ${floors}층 / ${specs.buildingType || '건물'})이 공사비 견적서에 성공적으로 자동 동기화되었습니다!`
-    });
+    if (!silent) {
+      setSyncNotice({
+        visible: true,
+        message: `AI 설계 규격(대지 ${siteSqm}㎡ / 바닥 ${pyung}평 / 지상 ${floors}층 / ${specs.buildingType || '건물'})이 공사비 견적서에 성공적으로 자동 동기화되었습니다!`
+      });
 
-    setTimeout(() => {
-      setSyncNotice(prev => ({ ...prev, visible: false }));
-    }, 4500);
+      setTimeout(() => {
+        setSyncNotice(prev => ({ ...prev, visible: false }));
+      }, 4500);
+    }
 
     if (shouldNavigate) {
       setActiveTab('estimate');
@@ -1943,6 +1945,9 @@ export default function App() {
       setBuildGenBuildingImg(data.buildingImage);
       setBuildGenFloorPlanImg(data.floorPlanImage);
       setBuildGenElevationImg(data.elevationImage);
+      if (data.imageError) {
+        setBlueprintError(data.imageError);
+      }
 
       // Automatically sync calculated dimensions to estimating inputs
       if (data.parsedSpecs) {
@@ -1968,7 +1973,8 @@ export default function App() {
       setBuildGenElevationImg(null);
       setBlueprintError("AI 이미지 생성 서비스에 연결하지 못했습니다. Gemini API 키와 모델명을 확인한 뒤 다시 시도해 주세요.");
       if (isAutoSync) {
-        syncSpecsToEstimator(fallbackSpecs, false);
+        // AI 이미지 서비스에 연결하지 못해도 견적 입력값은 기본 규격으로 유지한다.
+        syncSpecsToEstimator({ siteAreaPyeong: 200, footprintAreaPyeong: 120, floors: 2, siteAreaSqm: 661.2, footprintAreaSqm: 396.7, totalFloorAreaSqm: 793.4, buildingType: "", architecturalStyle: "modern" }, false, true);
       } else {
         setBuildingWidth(20);
         setBuildingLength(20);
@@ -2663,14 +2669,14 @@ export default function App() {
 
   const loadQuote = (q: any) => {
     if (!q) return;
-    setEstimateTitle(q.estimateTitle || estimateTitle);
-    setClientName(q.clientName || '');
-    setEstimateDate(q.estimateDate || estimateDate);
-    setCostTier(q.costTier || 'standard');
+    if (q.estimateTitle) setEstimateTitle(q.estimateTitle);
+    if (q.clientName) setClientName(q.clientName);
+    if (q.estimateDate) setEstimateDate(q.estimateDate);
+    if (q.costTier) setCostTier(q.costTier);
     if (typeof q.masterPyungArea === 'number') setMasterPyungArea(q.masterPyungArea);
     if (typeof q.masterFloorsAbove === 'number') setMasterFloorsAbove(q.masterFloorsAbove);
     if (typeof q.masterFloorsBelow === 'number') setMasterFloorsBelow(q.masterFloorsBelow);
-    if (Array.isArray(q.items)) setEstimateItems(q.items);
+    if (Array.isArray(q.items) && q.items.length > 0) setEstimateItems(q.items);
   };
 
   const deleteQuote = (id: string) => {
@@ -6067,7 +6073,7 @@ export default function App() {
             </div>
 
             {/* Error Container */}
-            {blueprintError && !blueprintError.includes("API") && !blueprintError.includes("GEMINI") && !blueprintError.includes("키가") && (
+            {blueprintError && (
               <div className="bg-rose-100 border border-rose-400 text-rose-900 p-5 rounded-2xl text-xs font-semibold text-left whitespace-pre-line leading-relaxed shadow-xs">
                 <div className="font-extrabold text-[13px] mb-2 text-rose-900 flex items-center gap-1.5">
                   🚨 AI 서비스 알림

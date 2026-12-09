@@ -57,11 +57,12 @@ interface BidNotice {
 /** 공공데이터포털 인증키는 이 브라우저(localStorage)에만 저장한다. */
 const DATA_KEY_STORAGE = 'sb_data_go_kr_service_key';
 
-/** 조달청_나라장터 입찰공고정보서비스 (2026-11 기준 운영 오퍼레이션) */
-const G2B_ENDPOINTS: Record<'cnstwk' | 'servc', string> = {
-  cnstwk: 'https://apis.data.go.kr/1230000/ad/BidPublicInfoService02/getBidPblancListInfoCnstwk02',
-  servc: 'https://apis.data.go.kr/1230000/ad/BidPublicInfoService02/getBidPblancListInfoServc02',
-};
+/**
+ * 조달청_나라장터 입찰공고정보서비스 (2026-11 기준 운영 오퍼레이션)
+ * 브라우저에서 공공데이터포털을 직접 부르면 CORS·키 노출 문제가 있어,
+ * 같은 서버의 /api/bids 프록시를 거쳐 조회한다.
+ */
+const G2B_PROXY_PATH = '/api/bids';
 
 /** 인증키 발급 안내 페이지 (조달청_나라장터 입찰공고정보서비스) */
 const DATA_GO_KR_PAGE = 'https://www.data.go.kr/data/15129394/openapi.do';
@@ -238,20 +239,32 @@ const requestNotices = async (
   params.set('type', 'json');
   if (keyword.trim()) params.set('bidNtceNm', keyword.trim());
 
+  params.set('biz', biz);
   const key = serviceKey.trim();
-  // 일반인증키(Encoding)는 이미 인코딩되어 있으므로 그대로, Decoding 키는 인코딩해서 붙인다.
-  const keyParam = /%[0-9A-Fa-f]{2}/.test(key) ? key : encodeURIComponent(key);
-  const url = `${G2B_ENDPOINTS[biz]}?${params.toString()}&serviceKey=${keyParam}`;
+  if (key) params.set('serviceKey', key);
 
   let response: Response;
   try {
-    response = await fetch(url, { method: 'GET', headers: { Accept: 'application/json' } });
+    response = await fetch(`${G2B_PROXY_PATH}?${params.toString()}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
   } catch {
-    throw new Error('공공데이터포털에 연결하지 못했습니다. 네트워크 상태를 확인해 주세요.');
+    throw new Error('공고 조회 서버에 연결하지 못했습니다. 네트워크 상태를 확인해 주세요.');
   }
 
   const text = await response.text();
   const trimmed = text.trim();
+  if (!response.ok) {
+    let message = '공고 조회에 실패했습니다. 잠시 후 다시 시도해 주세요.';
+    try {
+      const err = JSON.parse(trimmed);
+      message = err?.message || err?.error || message;
+    } catch {
+      /* 본문이 JSON이 아니면 기본 안내 */
+    }
+    throw new Error(message);
+  }
   if (!trimmed) throw new Error('공고 조회 결과가 비어 있습니다. 잠시 후 다시 시도해 주세요.');
 
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
