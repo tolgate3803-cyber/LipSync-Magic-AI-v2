@@ -129,6 +129,27 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
   const avatarVideoRef = useRef<HTMLVideoElement | null>(null);
   // "영상 원음" mode: plays the built-in clip with its own audio and stops the TTS narration
   const [videoSoundOn, setVideoSoundOn] = useState<boolean>(false);
+  // Built-in clip keeps moving (muted, looping) so the briefing never looks like a still photo,
+  // even when the AI voice (TTS) is unavailable. A tap on the brief stops it.
+  const [clipActive, setClipActive] = useState<boolean>(true);
+  // Set when the AI voice produced nothing, so the clip's own recorded voice speaks instead
+  const [usedOriginalSoundFallback, setUsedOriginalSoundFallback] = useState<boolean>(false);
+  const videoSoundOnRef = useRef<boolean>(false);
+  const isPlayingRef = useRef<boolean>(false);
+  const isProcessingRef = useRef<boolean>(false);
+  const audioUrlRef = useRef<string | null>(null);
+  const fallbackTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    videoSoundOnRef.current = videoSoundOn;
+    isPlayingRef.current = isPlaying;
+    isProcessingRef.current = isProcessing;
+    audioUrlRef.current = audioUrl;
+  }, [videoSoundOn, isPlaying, isProcessing, audioUrl]);
+
+  useEffect(() => () => {
+    if (fallbackTimerRef.current !== null) window.clearTimeout(fallbackTimerRef.current);
+  }, []);
 
   const isDefaultAvatar = isDefaultAvatarImage(image);
   const avatarImageSrc = image || DEFAULT_AVATAR_IMAGE;
@@ -137,16 +158,20 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
   const usesPhotoAnimation = !isDefaultAvatar;
   const isMotionActive = usesPhotoAnimation && !prefersReducedMotion && (isPlaying || isVoiceActive);
 
-  // Keep the built-in avatar clip in step with the briefing: play while the TTS narration (or the
-  // clip's own sound) is running, otherwise rest on the poster / first frame.
+  // Keep the built-in avatar clip moving: it loops muted as a living preview, plays along with the
+  // TTS narration, and plays with its own sound in "영상 원음" mode. Only an explicit stop (or a
+  // browser that refuses the autoplay) leaves it resting on the poster.
   useEffect(() => {
     const video = avatarVideoRef.current;
     if (!video || !isDefaultAvatar) return;
-    const shouldPlay = isPlaying || videoSoundOn;
+    const shouldPlay = clipActive || isPlaying || videoSoundOn;
     video.muted = !videoSoundOn;
     if (shouldPlay) {
       if (video.paused) {
-        void video.play().catch(() => {});
+        void video.play().catch(() => {
+          // Autoplay refused (iOS low-power mode, strict settings): fall back to the tap-to-play poster
+          setClipActive(false);
+        });
       }
     } else {
       if (!video.paused) video.pause();
@@ -154,7 +179,7 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
         video.currentTime = 0;
       } catch {}
     }
-  }, [isPlaying, videoSoundOn, isDefaultAvatar]);
+  }, [clipActive, isPlaying, videoSoundOn, isDefaultAvatar]);
 
   // Each new briefing starts the clip from its first frame so the loop never begins mid-sentence
   useEffect(() => {
@@ -173,12 +198,10 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
   const stopVideoSound = () => {
     const video = avatarVideoRef.current;
     setVideoSoundOn(false);
+    setUsedOriginalSoundFallback(false);
     if (video && !isPlaying) {
       video.muted = true;
-      video.pause();
-      try {
-        video.currentTime = 0;
-      } catch {}
+      setClipActive(true);
     }
   };
 
@@ -191,12 +214,64 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
     }
     // The clip's own voice replaces the narration for now, so TTS is paused to avoid two voices
     if (isPlaying) void handleMainPlayToggle();
+    setUsedOriginalSoundFallback(false);
     setVideoSoundOn(true);
+    setClipActive(true);
     video.muted = false;
     try {
       video.currentTime = 0;
     } catch {}
     void video.play().catch(() => {});
+  };
+
+  // The AI voice needs a server-side key; when it produces nothing (or the phone has no speech
+  // engine) the avatar's own recorded voice speaks instead, so the briefing is never silent.
+  const armAudioFallback = () => {
+    if (fallbackTimerRef.current !== null) window.clearTimeout(fallbackTimerRef.current);
+    fallbackTimerRef.current = window.setTimeout(() => {
+      fallbackTimerRef.current = null;
+      if (isPlayingRef.current || isProcessingRef.current || audioUrlRef.current || videoSoundOnRef.current) return;
+      setUsedOriginalSoundFallback(true);
+      setVideoSoundOn(true);
+      setClipActive(true);
+      const v = avatarVideoRef.current;
+      if (v) {
+        v.muted = false;
+        try {
+          v.currentTime = 0;
+        } catch {}
+        void v.play().catch(() => {});
+      }
+    }, 4000);
+  };
+
+  // Start the briefing: the clip begins from its first frame immediately, and the AI voice joins
+  // when it is ready. This never depends on the voice request succeeding.
+  const startBriefing = async () => {
+    const video = avatarVideoRef.current;
+    setClipActive(true);
+    if (video) {
+      try {
+        video.currentTime = 0;
+      } catch {}
+      void video.play().catch(() => {
+        setClipActive(false);
+      });
+    }
+    armAudioFallback();
+    await handleMainPlayToggle();
+  };
+
+  const stopBriefing = () => {
+    if (fallbackTimerRef.current !== null) {
+      window.clearTimeout(fallbackTimerRef.current);
+      fallbackTimerRef.current = null;
+    }
+    setUsedOriginalSoundFallback(false);
+    if (videoSoundOn) setVideoSoundOn(false);
+    // Only a running narration is stopped here; starting a new voice generation is not a "stop"
+    if (isPlaying) void handleMainPlayToggle();
+    setClipActive(true);
   };
 
   // Respect user prefers-reduced-motion setting
@@ -400,10 +475,11 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
             <>
               {isDefaultAvatar ? (
                 <div
-                  className={cn("w-full h-full relative", (isPlaying || videoSoundOn) && "cursor-pointer")}
+                  className={cn("w-full h-full relative", (isPlaying || videoSoundOn || isProcessing) && "cursor-pointer")}
                   onClick={() => {
                     if (videoSoundOn) stopVideoSound();
-                    else if (isPlaying) void handleMainPlayToggle();
+                    else if (isPlaying || isProcessing) stopBriefing();
+                    else void startBriefing();
                   }}
                 >
                   {/* Built-in avatar: a real clip of the architect speaking, nodding and gesturing */}
@@ -425,7 +501,7 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
                       onClick={(e) => {
                         e.stopPropagation();
                         if (videoSoundOn) stopVideoSound();
-                        else void handleMainPlayToggle();
+                        else stopBriefing();
                       }}
                       className="absolute bottom-3 left-3 z-20 flex items-center gap-2 bg-black/70 hover:bg-black/85 backdrop-blur-xs text-white px-3 py-1.5 rounded-full text-[11px] font-bold border border-white/25 shadow-md cursor-pointer"
                     >
@@ -540,7 +616,10 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-auto">
                       <button
                         type="button"
-                        onClick={handleMainPlayToggle}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void startBriefing();
+                        }}
                         disabled={isProcessing}
                         className="bg-[#f00] hover:bg-[#c00] hover:scale-110 active:scale-95 transition-all text-white w-16 h-11 rounded-2xl flex items-center justify-center shadow-lg cursor-pointer border-none"
                       >
@@ -592,7 +671,9 @@ export const AvatarBriefingSection: React.FC<AvatarBriefingSectionProps> = ({
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 px-1">
             <span className="text-[10px] font-semibold text-[#302B26] flex items-center gap-1.5 text-left">
               <span className="w-1.5 h-1.5 rounded-full bg-[#059669]" />
-              실제 설계사 아바타 영상 · 브리핑 재생 시 입·고개·손짓이 반복 재생됩니다
+              {usedOriginalSoundFallback
+                ? 'AI 음성 연결 전이라 아바타 영상에 담긴 설계사 원음으로 브리핑합니다 · 입·고개·손짓 실시간 재생 중'
+                : '실제 설계사 아바타 영상 · 브리핑 재생 시 입·고개·손짓이 반복 재생됩니다'}
             </span>
             <button
               type="button"

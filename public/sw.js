@@ -1,5 +1,5 @@
 // Service Worker with Network-First strategy to ensure latest app features are always visible
-const CACHE_NAME = 'blueprint-autosketch-v4';
+const CACHE_NAME = 'blueprint-autosketch-v5';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

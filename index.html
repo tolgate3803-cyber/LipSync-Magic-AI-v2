@@ -18,7 +18,7 @@
     <script>
       if ('serviceWorker' in navigator && window.self === window.top) {
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('/sw.js?v=4')
+          navigator.serviceWorker.register('/sw.js?v=5')
             .then((reg) => {
               reg.update().catch(() => {});
             })
