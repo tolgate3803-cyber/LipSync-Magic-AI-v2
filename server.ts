@@ -51,6 +51,7 @@ app.use(express.urlencoded({ limit: "50mb", extended: true }));
 const analytics = createAdminAnalytics(app, {
   siteTitle: "건축도면 자동설계",
   cookieName: "jip1_admin",
+  site: "jip1",
 });
 
 // Check whether valid GEMINI_API_KEY is configured in server environment
@@ -3084,6 +3085,12 @@ async function startServer() {
       res.sendFile(path.join(distPath, "index.html"));
     });
   }
+
+  // 외부 저장소의 누적 통계를 먼저 불러옵니다(최대 6초만 기다림 — 느려도 사이트는 바로 뜽니다).
+  await Promise.race([
+    analytics.ready,
+    new Promise((resolve) => setTimeout(resolve, 6000)),
+  ]);
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);

@@ -5,8 +5,10 @@
  *   '방문자' 1명으로 셉니다. IP는 원문을 저장하지 않고 하루 단위 해시로만 보관합니다.
  * - 활동 집계: 서버 API에서 일어난 기능 이용(견적·엑셀·입찰 등)과 화면에서 보내는
  *   버튼 클릭 이벤트(/api/track)를 이름별로 셉니다.
- * - 보관: 프로세스 메모리 + JSON 파일(data/analytics.json). Render 무료 플랜은
- *   재배포·재시작·절전 시 파일이 사라질 수 있어 화면에도 그렇게 안내합니다.
+ * - 보관: ①프로세스 메모리 ②JSON 파일(data/analytics.json) ③외부 저장소(Firebase Firestore).
+ *   Render 무료 플랜은 재배포·재시작·절전 때 파일이 사라지므로, 45초에 한 번(그리고
+ *   종료 신호를 받을 때) Firestore에 조용히 저장하고 서버가 켜질 때 다시 불러옵니다.
+ *   덕분에 재배포를 해도 누적 숫자가 그대로 이어집니다.
  * - 관리자 인증: process.env.ADMIN_PASSWORD 하나로만 로그인합니다.
  *   비밀번호 값은 코드·로그·응답 어디에도 남기지 않습니다.
  */
@@ -14,6 +16,13 @@ import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import type { Express, NextFunction, Request, Response } from "express";
+import {
+  asRecord,
+  mergeCountObjects,
+  mergeStringSets,
+  startStatsSync,
+  type StatsSync,
+} from "./stats-sync";
 
 type DayRecord = {
   hits: number;
@@ -29,6 +38,8 @@ type Store = {
 
 export type AdminAnalytics = {
   event: (name: string) => void;
+  /** 외부 저장소에서 누적 통계를 불러오는 작업(서버가 켜질 때 완료를 기다리는 데 쓴다). */
+  ready: Promise<void>;
 };
 
 const KEEP_DAYS = 62;
@@ -84,12 +95,83 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+function totalHits(days: Record<string, DayRecord> | undefined): number {
+  let total = 0;
+  for (const day of Object.values(days || {})) total += Number((day as DayRecord)?.hits) || 0;
+  return total;
+}
+
+/** 외부 저장소에서 읽은 스냅샷을 안전한 모양으로 정리합니다. */
+function pickRemoteStore(raw: unknown, fallbackSalt: string): Store | null {
+  const rec = asRecord(raw);
+  const daysRaw = asRecord(rec.days);
+  if (Object.keys(daysRaw).length === 0) return null;
+  const days: Record<string, DayRecord> = {};
+  for (const [key, value] of Object.entries(daysRaw)) {
+    const day = asRecord(value);
+    days[key] = {
+      hits: Number(day.hits) || 0,
+      visitors: Array.isArray(day.visitors)
+        ? (day.visitors as unknown[]).filter((v): v is string => typeof v === "string")
+        : [],
+      events: mergeCountObjects({}, asRecord(day.events)),
+    };
+  }
+  return {
+    salt:
+      typeof rec.salt === "string" && rec.salt.length >= 8 ? rec.salt : fallbackSalt,
+    startedAt: typeof rec.startedAt === "string" ? rec.startedAt : nowIso(),
+    days,
+  };
+}
+
+/**
+ * 메모리(로컬) 통계와 외부 저장소 통계를 합칩니다.
+ * - 같은 날은 접속 수·이벤트를 큰 쪽으로, 방문자는 합집합으로 둡니다(중복 없이 이어짐).
+ * - 방문자 해시 기준(salt)이 다르면 해시를 합칠 수 없으므로 더 많이 쌓인 쪽을 그대로 씁니다.
+ */
+function mergeAnalyticsStore(local: Store, raw: unknown): Store | null {
+  const remote = pickRemoteStore(raw, local.salt);
+  if (!remote) return null;
+  const localHits = totalHits(local.days);
+  const remoteHits = totalHits(remote.days);
+  const localDaysCount = Object.keys(local.days).length;
+  if (localHits === 0 && localDaysCount === 0) return remote;
+  if (remote.salt !== local.salt) return remoteHits >= localHits ? remote : null;
+  const days: Record<string, DayRecord> = { ...local.days };
+  for (const [key, remoteDay] of Object.entries(remote.days)) {
+    const localDay = days[key];
+    if (!localDay) {
+      days[key] = remoteDay;
+      continue;
+    }
+    days[key] = {
+      hits: Math.max(Number(localDay.hits) || 0, remoteDay.hits),
+      visitors: mergeStringSets(localDay.visitors, remoteDay.visitors, 20000),
+      events: mergeCountObjects(localDay.events, remoteDay.events),
+    };
+  }
+  const keys = Object.keys(days).sort();
+  while (keys.length > KEEP_DAYS) {
+    const oldest = keys.shift();
+    if (oldest) delete days[oldest];
+  }
+  return {
+    salt: local.salt,
+    startedAt:
+      remote.startedAt && remote.startedAt < local.startedAt ? remote.startedAt : local.startedAt,
+    days,
+  };
+}
+
 export function createAdminAnalytics(
   app: Express,
   options: {
     siteTitle: string;
     cookieName: string;
     dataFile?: string;
+    /** 외부 저장소 문서 이름 구분자(ojust / jip1 / mwodun) */
+    site?: string;
   },
 ): AdminAnalytics {
   const siteTitle = options.siteTitle;
@@ -126,7 +208,25 @@ export function createAdminAnalytics(
     } catch (err) {
       console.warn("[admin-analytics] 통계 저장 실패:", (err as Error)?.message);
     }
+    // 외부 저장소에도 반영(실제 전송은 45초 주기 또는 종료 시).
+    sync.markDirty();
   };
+
+  // ── 영구 저장(외부 저장소) ─────────────────────────────────
+  const sync: StatsSync = startStatsSync({
+    site: options.site || "unknown",
+    label: "[admin-analytics]",
+    getPayload: () => ({ salt: store.salt, startedAt: store.startedAt, days: store.days }),
+    onRemote: (payload) => {
+      const merged = mergeAnalyticsStore(store, payload);
+      if (!merged) return;
+      store.salt = merged.salt;
+      store.startedAt = merged.startedAt;
+      store.days = merged.days;
+      dirty = true;
+    },
+  });
+  const ready = sync.hydrate();
 
   const prune = () => {
     const keys = Object.keys(store.days).sort();
@@ -387,7 +487,8 @@ export function createAdminAnalytics(
       days,
       eventTotals,
       startedAt: store.startedAt,
-      note: "서버가 잠들거나(무료 플랜 15분 무사용) 다시 배포되면 수치가 일부 초기화될 수 있습니다.",
+      note: "모든 수치가 외부 저장소에 영구 누적 저장됩니다. 서버가 다시 시작되거나 다시 배포되어도 유지됩니다.",
+      storage: sync.status(),
     });
   });
 
@@ -426,5 +527,6 @@ export function createAdminAnalytics(
       const clean = sanitizeEventName(name);
       if (clean) recordEvent(clean);
     },
+    ready,
   };
 }
