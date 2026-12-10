@@ -303,6 +303,32 @@ export function createAdminAnalytics(
     res.json({ ok: true, site: siteTitle });
   });
 
+  // 앱 안의 기존 관리자 인증 창에서도 같은 비밀번호(process.env.ADMIN_PASSWORD)로 확인한다.
+  app.post("/api/admin/verify", (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    const ip = clientIp(req);
+    const state = failedState(ip);
+    if (state.lockedUntil > Date.now()) {
+      const waitMin = Math.ceil((state.lockedUntil - Date.now()) / 60000);
+      res.status(429).json({ ok: false, error: `비밀번호를 여러 번 틀렸습니다. ${waitMin}분 뒤에 다시 시도해 주세요.` });
+      return;
+    }
+    if (!envPassword()) {
+      res.status(503).json({ ok: false, error: "서버에 관리자 비밀번호(ADMIN_PASSWORD)가 아직 설정되지 않았습니다." });
+      return;
+    }
+    const candidate = typeof req.body?.password === "string" ? req.body.password : "";
+    if (!candidate || !passwordMatches(candidate)) {
+      state.count += 1;
+      if (state.count >= 5) state.lockedUntil = Date.now() + 10 * 60 * 1000;
+      res.status(401).json({ ok: false, error: "비밀번호가 맞지 않습니다." });
+      return;
+    }
+    state.count = 0;
+    state.lockedUntil = 0;
+    res.json({ ok: true });
+  });
+
   app.post("/api/admin/logout", (req: Request, res: Response) => {
     const token = parseCookies(req)[cookieName];
     if (token) sessions.delete(token);
