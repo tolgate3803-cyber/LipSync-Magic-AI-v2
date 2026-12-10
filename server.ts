@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import XLSX from "xlsx-js-style";
+import { createAdminAnalytics } from "./server-analytics";
 
 dotenv.config();
 
@@ -43,6 +44,14 @@ app.get("/api/download-asset", (req, res) => {
 // Increase limits for large base64 image strings
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
+
+// 사장님 전용 방문·활동 통계 (#admin 화면)
+// - 방문자/접속 수 집계와 /api/admin/*, /api/track 라우트를 등록한다.
+// - 관리자 비밀번호는 Render 환경변수 ADMIN_PASSWORD 하나로만 확인한다.
+const analytics = createAdminAnalytics(app, {
+  siteTitle: "건축도면 자동설계",
+  cookieName: "jip1_admin",
+});
 
 // Check whether valid GEMINI_API_KEY is configured in server environment
 const hasGeminiApiKey = (): boolean => {
@@ -262,6 +271,7 @@ const G2B_PROXY_ENDPOINTS: Record<string, string> = {
 };
 
 app.get("/api/bids", async (req, res) => {
+  analytics.event("bid_lookup");
   const biz = String(req.query.biz || "cnstwk");
   const endpoint = G2B_PROXY_ENDPOINTS[biz] || G2B_PROXY_ENDPOINTS.cnstwk;
   const envKey = String(
@@ -308,6 +318,7 @@ app.get("/api/bids", async (req, res) => {
 });
 
 app.post("/api/analyze-building", async (req, res) => {
+  analytics.event("blueprint_3d");
   try {
     const { base64Image } = req.body;
     if (!base64Image) {
@@ -399,6 +410,7 @@ Return ONLY a JSON object matching this schema:
 
 // API endpoint for quote generation from dimensions and specs
 app.post("/api/generate-quote", async (req, res) => {
+  analytics.event("quote_calc");
   try {
     const { base64Image, floorPlan, elevation, schematic, width = 18, length = 22, height = 12 } = req.body;
 
@@ -506,6 +518,7 @@ Return ONLY a JSON array matching:
 
 // API endpoint for detailed quote generation from natural language description
 app.post("/api/generate-text-quote", async (req, res) => {
+  analytics.event("quote_calc");
   try {
     const { prompt } = req.body;
     if (!prompt) {
@@ -782,6 +795,7 @@ function wrapPcm16AsWav(pcm: Buffer, sampleRate: number): Buffer {
 
 // API endpoint for voice text-to-speech generation
 app.post("/api/generate-voice", async (req, res) => {
+  analytics.event("avatar_briefing");
   try {
     const { gender, voiceAge, narrationText } = req.body;
     if (!narrationText) {
@@ -879,6 +893,7 @@ app.post("/api/generate-voice", async (req, res) => {
 
 // API endpoint for AI YouTube Shorts Auto-Generation
 app.post("/api/youtube/generate", async (req, res) => {
+  analytics.event("youtube_video");
   try {
     const { prompt } = req.body;
     if (!prompt) {
@@ -1086,6 +1101,7 @@ app.post("/api/youtube/creator-optimize", async (req, res) => {
 
 // Server-side direct excel generation & streaming download endpoint
 app.post("/api/download-excel", (req, res) => {
+  analytics.event("excel_download");
   try {
     let payload = req.body;
     
@@ -2599,6 +2615,7 @@ app.post("/api/download-excel", (req, res) => {
 
 // AI Blueprint Scan and Construction Category Classification Endpoint
 app.post("/api/scan-blueprint", async (req, res) => {
+  analytics.event("blueprint_3d");
   try {
     const { base64Image } = req.body;
     if (!base64Image) {
@@ -2679,6 +2696,7 @@ Return ONLY a JSON object matching this schema:
 
 // Bidirectional Floor Plan / Elevation & 3D Completed Building Conversion Endpoint
 app.post("/api/convert-blueprint", async (req, res) => {
+  analytics.event("blueprint_3d");
   try {
     const { mode, floorPlanImage, elevationImage, buildingImage, style = "modern", materials = "" } = req.body;
     
@@ -2872,6 +2890,7 @@ async function generateImageWithFallback(
 
 // AI Building Design & Auto Blueprint Generation Endpoint
 app.post("/api/ai-build-generator", async (req, res) => {
+  analytics.event("blueprint_3d");
   try {
     const { prompt, refImage } = req.body;
     if (!prompt || typeof prompt !== "string") {
@@ -2988,6 +3007,7 @@ Return ONLY this JSON object.`;
 
 // AI Orbit/Angle Re-rendering Endpoint
 app.post("/api/ai-render-orbit", async (req, res) => {
+  analytics.event("blueprint_3d");
   try {
     const { buildingType, style, floors, yaw, pitch, materials } = req.body;
     

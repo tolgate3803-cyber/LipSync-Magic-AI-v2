@@ -69,5 +69,28 @@
       </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>
+    <!-- 사장님 전용 통계: 견적서 인쇄·PDF 저장 버튼 클릭만 익명으로 셉니다. (개인정보 없음) -->
+    <script>
+      (function () {
+        function count(eventName) {
+          try {
+            fetch('/api/track', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ event: eventName }),
+              keepalive: true,
+            }).catch(function () {});
+          } catch (e) {}
+        }
+        document.addEventListener('click', function (ev) {
+          var el = ev.target && ev.target.closest ? ev.target.closest('button, a') : null;
+          if (!el) return;
+          var label = ((el.textContent || '') + ' ' + (el.getAttribute('aria-label') || '')).trim();
+          if (label.indexOf('인쇄') !== -1 || label.indexOf('PDF') !== -1 || label.indexOf('pdf') !== -1) {
+            count('pdf_print');
+          }
+        }, true);
+      })();
+    </script>
   </body>
 </html>

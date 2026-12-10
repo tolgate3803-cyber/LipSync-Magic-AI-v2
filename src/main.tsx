@@ -1,10 +1,68 @@
-import {StrictMode} from 'react';
-import {createRoot} from 'react-dom/client';
+import { StrictMode, useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
+import AdminDashboard from './components/AdminDashboard.tsx';
 import './index.css';
+
+/**
+ * 사장님 전용 관리자 화면.
+ * 주소 뒤에 #admin 을 붙였을 때만 앱 대신 이 화면을 보여 줍니다.
+ * (일반 방문자는 앱 화면만 보이고, 이 화면은 비밀번호를 넣어야 열립니다.)
+ */
+const ADMIN_EVENT_LABELS: Record<string, string> = {
+  blueprint_3d: '도면 3D 변환',
+  quote_calc: '견적 산출',
+  excel_download: '엑셀 다운로드',
+  pdf_print: '견적서 인쇄·PDF',
+  bid_lookup: '나라장터 입찰 조회',
+  avatar_briefing: '아바타 브리핑',
+  youtube_video: '홍보 영상 만들기',
+};
+
+const isAdminHash = () => {
+  const raw = (window.location.hash || '').replace(/^#\/?/, '').trim().toLowerCase();
+  return raw === 'admin' || raw === '관리자';
+};
+
+function Root() {
+  const [isAdmin, setIsAdmin] = useState(isAdminHash);
+
+  useEffect(() => {
+    const onHashChange = () => setIsAdmin(isAdminHash());
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    const prevTitle = document.title;
+    const meta = document.createElement('meta');
+    meta.name = 'robots';
+    meta.content = 'noindex, nofollow';
+    document.head.appendChild(meta);
+    document.title = '관리자 · 건축도면 자동설계';
+    return () => {
+      document.title = prevTitle;
+      meta.remove();
+    };
+  }, [isAdmin]);
+
+  if (isAdmin) {
+    return (
+      <AdminDashboard
+        siteTitle="건축도면 자동설계"
+        siteSubtitle="jip1.onrender.com · 사장님 전용"
+        accent="#059669"
+        eventLabels={ADMIN_EVENT_LABELS}
+      />
+    );
+  }
+
+  return <App />;
+}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <Root />
   </StrictMode>,
 );
