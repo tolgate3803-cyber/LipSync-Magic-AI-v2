@@ -81,6 +81,7 @@ export default function AdminDashboard({
       const res = await fetch("/api/admin/bidding-applications", {
         credentials: "same-origin",
         cache: "no-store",
+        signal: AbortSignal.timeout(15000),
       });
       if (res.status === 401) {
         setPhase("login");
@@ -191,6 +192,7 @@ export default function AdminDashboard({
         method: "PATCH",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(15000),
         body: JSON.stringify(patch),
       });
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; item?: BiddingApplication; error?: string };
@@ -216,6 +218,7 @@ export default function AdminDashboard({
       const res = await fetch(`/api/admin/bidding-applications/${encodeURIComponent(app.id)}`, {
         method: "DELETE",
         credentials: "same-origin",
+        signal: AbortSignal.timeout(15000),
       });
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (!res.ok || !data?.ok) {

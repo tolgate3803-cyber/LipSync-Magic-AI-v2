@@ -509,6 +509,7 @@ export default function BiddingToolsSection({
       const response = await fetch('/api/bidding/apply', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        signal: AbortSignal.timeout(20000),
         body: JSON.stringify({
           ...applyForm,
           noticeName: applyNotice?.name || '',
