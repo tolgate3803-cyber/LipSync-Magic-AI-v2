@@ -16,6 +16,20 @@ export type AdminDashboardProps = {
 };
 
 type DayRow = { date: string; visitors: number; hits: number; events: Record<string, number> };
+type BiddingApplication = {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  company: string;
+  manager: string;
+  contact: string;
+  license: string;
+  noticeName: string;
+  noticeNo: string;
+  memo: string;
+  status: string;
+  adminMemo: string;
+};
 type Stats = {
   ok: boolean;
   site: string;
@@ -56,6 +70,36 @@ export default function AdminDashboard({
   const [configured, setConfigured] = useState(true);
   const [stats, setStats] = useState<Stats | null>(null);
   const [loadedAt, setLoadedAt] = useState("");
+  const [apps, setApps] = useState<BiddingApplication[]>([]);
+  const [appStatuses, setAppStatuses] = useState<string[]>([]);
+  const [appsError, setAppsError] = useState("");
+  const [appsBusyId, setAppsBusyId] = useState("");
+  const [memoDrafts, setMemoDrafts] = useState<Record<string, string>>({});
+
+  const loadApps = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/bidding-applications", {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (res.status === 401) {
+        setPhase("login");
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        items?: BiddingApplication[];
+        statuses?: string[];
+      };
+      if (data?.ok) {
+        setApps(Array.isArray(data.items) ? data.items : []);
+        setAppStatuses(Array.isArray(data.statuses) ? data.statuses : []);
+        setAppsError("");
+      }
+    } catch {
+      setAppsError("신청 내역을 불러오지 못했습니다.");
+    }
+  }, []);
 
   const loadStats = useCallback(async () => {
     const res = await fetch("/api/admin/stats", { credentials: "same-origin", cache: "no-store" });
@@ -94,11 +138,12 @@ export default function AdminDashboard({
 
   useEffect(() => {
     if (phase !== "stats") return;
+    void loadApps();
     const timer = window.setInterval(() => {
       loadStats().catch(() => {});
     }, 60000);
     return () => window.clearInterval(timer);
-  }, [phase, loadStats]);
+  }, [phase, loadStats, loadApps]);
 
   const login = async () => {
     if (busy) return;
@@ -135,6 +180,54 @@ export default function AdminDashboard({
     }
     setStats(null);
     setPhase("login");
+  };
+
+  const patchApp = async (app: BiddingApplication, patch: { status?: string; adminMemo?: string }) => {
+    if (appsBusyId) return;
+    setAppsBusyId(app.id);
+    setAppsError("");
+    try {
+      const res = await fetch(`/api/admin/bidding-applications/${encodeURIComponent(app.id)}`, {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; item?: BiddingApplication; error?: string };
+      if (!res.ok || !data?.ok || !data.item) {
+        setAppsError(data?.error || "저장하지 못했습니다.");
+        return;
+      }
+      const saved = data.item;
+      setApps((prev) => prev.map((row) => (row.id === saved.id ? saved : row)));
+    } catch {
+      setAppsError("서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+    } finally {
+      setAppsBusyId("");
+    }
+  };
+
+  const removeApp = async (app: BiddingApplication) => {
+    const ok = window.confirm(`${app.company} (${app.manager}) 신청을 삭제할까요? 되돌릴 수 없습니다.`);
+    if (!ok || appsBusyId) return;
+    setAppsBusyId(app.id);
+    setAppsError("");
+    try {
+      const res = await fetch(`/api/admin/bidding-applications/${encodeURIComponent(app.id)}`, {
+        method: "DELETE",
+        credentials: "same-origin",
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!res.ok || !data?.ok) {
+        setAppsError(data?.error || "삭제하지 못했습니다.");
+        return;
+      }
+      setApps((prev) => prev.filter((row) => row.id !== app.id));
+    } catch {
+      setAppsError("서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+    } finally {
+      setAppsBusyId("");
+    }
   };
 
   const eventRows = useMemo(() => {
@@ -363,6 +456,114 @@ export default function AdminDashboard({
                   </tbody>
                 </table>
               </div>
+            </section>
+
+            <section className="mt-8">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-extrabold tracking-tight">제휴 업체 · 입찰 자문 신청 관리</h2>
+                <button
+                  type="button"
+                  onClick={() => void loadApps()}
+                  className="rounded-xl border border-[#D8CFC0] bg-white px-3 py-2 text-[13px] font-bold text-[#3F3A33]"
+                >
+                  신청 목록 새로고침
+                </button>
+              </div>
+              <p className="mt-1 text-[12.5px] leading-relaxed text-[#8A8378]">
+                손님이 공고 카드에서 [이 공고 분석·자문 신청]으로 남긴 신청입니다. 이 화면은 사장님만 볼 수 있습니다.
+              </p>
+              {appsError ? (
+                <p className="mt-2 rounded-xl bg-[#FDECEC] px-3 py-2 text-[12.5px] font-semibold text-[#B3261E]">{appsError}</p>
+              ) : null}
+
+              {apps.length === 0 ? (
+                <p className="mt-3 rounded-2xl border border-dashed border-[#D8CFC0] bg-white px-4 py-6 text-center text-sm text-[#8A8378]">
+                  아직 신청이 없습니다. 신청이 들어오면 여기에 표시됩니다.
+                </p>
+              ) : (
+                <div className="mt-3 flex flex-col gap-3">
+                  {apps.map((app) => (
+                    <div key={app.id} className="rounded-2xl border border-[#E0D6C4] bg-white p-4">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <p className="text-[15px] font-extrabold text-[#1C1917]">{app.company}</p>
+                          <p className="mt-0.5 text-[12.5px] text-[#6B6459]">
+                            담당 {app.manager} · {app.contact}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-[12px] text-[#8A8378]">
+                            {new Date(app.createdAt).toLocaleString("ko-KR", { hour12: false })}
+                          </p>
+                          <label className="mt-1 inline-flex items-center gap-1 text-[12px] font-bold text-[#6B6459]">
+                            상태
+                            <select
+                              value={app.status}
+                              onChange={(e) => void patchApp(app, { status: e.target.value })}
+                              disabled={appsBusyId === app.id}
+                              className="rounded-lg border border-[#D8CFC0] bg-[#FBFAF7] px-2 py-1 text-[12.5px] font-bold text-[#1C1917]"
+                            >
+                              {(appStatuses.length ? appStatuses : [app.status]).map((status) => (
+                                <option key={status} value={status}>
+                                  {status}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+                      </div>
+
+                      <div className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 text-[12.5px] text-[#3F3A33] sm:grid-cols-2">
+                        <p>
+                          <span className="font-bold text-[#6B6459]">면호·업종</span> {app.license || "-"}
+                        </p>
+                        <p>
+                          <span className="font-bold text-[#6B6459]">공고번호</span> {app.noticeNo || "-"}
+                        </p>
+                        <p className="sm:col-span-2">
+                          <span className="font-bold text-[#6B6459]">공고명</span> {app.noticeName || "-"}
+                        </p>
+                        {app.memo ? (
+                          <p className="sm:col-span-2 whitespace-pre-wrap">
+                            <span className="font-bold text-[#6B6459]">신청 메모</span> {app.memo}
+                          </p>
+                        ) : null}
+                      </div>
+
+                      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                        <input
+                          type="text"
+                          value={memoDrafts[app.id] ?? app.adminMemo}
+                          onChange={(e) => setMemoDrafts((prev) => ({ ...prev, [app.id]: e.target.value }))}
+                          placeholder="관리자 메모 (상담 내용·약정 조건 등)"
+                          className="w-full flex-1 rounded-xl border border-[#D8CFC0] bg-[#FBFAF7] px-3 py-2 text-[13px] outline-none focus:border-[#059669]"
+                        />
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void patchApp(app, { adminMemo: memoDrafts[app.id] ?? app.adminMemo })
+                            }
+                            disabled={appsBusyId === app.id}
+                            className="rounded-xl px-3 py-2 text-[12.5px] font-bold text-white disabled:opacity-50"
+                            style={{ backgroundColor: accent }}
+                          >
+                            메모 저장
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void removeApp(app)}
+                            disabled={appsBusyId === app.id}
+                            className="rounded-xl border border-[#D8CFC0] bg-[#FBFAF7] px-3 py-2 text-[12.5px] font-bold text-[#B3261E] disabled:opacity-50"
+                          >
+                            삭제
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
 
             <p className="mt-6 rounded-2xl border border-[#E6DCC8] bg-[#FFFBF0] px-4 py-3.5 text-[13px] leading-relaxed text-[#7A6A3A]">

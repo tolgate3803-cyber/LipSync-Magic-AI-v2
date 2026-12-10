@@ -5,6 +5,7 @@ import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import XLSX from "xlsx-js-style";
 import { createAdminAnalytics } from "./server-analytics";
+import { registerBiddingApplications } from "./bidding-applications";
 
 dotenv.config();
 
@@ -52,6 +53,13 @@ const analytics = createAdminAnalytics(app, {
   siteTitle: "건축도면 자동설계",
   cookieName: "jip1_admin",
   site: "jip1",
+});
+
+// 입찰 분석·자문 신청 접수(공개)와 사장님 전용 신청 관리(/api/admin/bidding-applications).
+// 신청 내역은 방문 통계와 같은 Firestore 문서 방식으로 영구 보관된다.
+const biddingApps = registerBiddingApplications(app, {
+  requireAdmin: analytics.requireAdmin,
+  event: analytics.event,
 });
 
 // Check whether valid GEMINI_API_KEY is configured in server environment
@@ -3100,6 +3108,10 @@ async function startServer() {
   await Promise.race([
     analytics.ready,
     new Promise((resolve) => setTimeout(resolve, 6000)),
+  ]);
+  await Promise.race([
+    biddingApps.ready,
+    new Promise((resolve) => setTimeout(resolve, 4000)),
   ]);
 
   app.listen(PORT, "0.0.0.0", () => {

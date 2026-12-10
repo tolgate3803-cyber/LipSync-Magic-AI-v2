@@ -15,6 +15,7 @@ const ADMIN_EVENT_LABELS: Record<string, string> = {
   excel_download: '엑셀 다운로드',
   pdf_print: '견적서 인쇄·PDF',
   bid_lookup: '나라장터 입찰 조회',
+  bidding_apply: '입찰 분석·자문 신청',
   avatar_briefing: '아바타 브리핑',
   youtube_video: '홍보 영상 만들기',
 };

@@ -319,6 +319,19 @@ export default function BiddingToolsSection({
   const [searched, setSearched] = useState<boolean>(false);
   const [lastQueriedAt, setLastQueriedAt] = useState<string>('');
   const [copiedKey, setCopiedKey] = useState<string>('');
+  /** 입찰 분석·자문 신청 창 */
+  const [applyOpen, setApplyOpen] = useState<boolean>(false);
+  const [applyNotice, setApplyNotice] = useState<{ name: string; no: string } | null>(null);
+  const [applyForm, setApplyForm] = useState({
+    company: '',
+    manager: '',
+    contact: '',
+    license: '',
+    memo: '',
+  });
+  const [applyBusy, setApplyBusy] = useState<boolean>(false);
+  const [applyError, setApplyError] = useState<string>('');
+  const [applyDoneId, setApplyDoneId] = useState<string>('');
   /** 서버(환경변수)에 인증키가 연결돼 있으면 방문자는 키를 넣지 않아도 조회된다. */
   const [serverKeyReady, setServerKeyReady] = useState<boolean>(false);
   const [keyChecked, setKeyChecked] = useState<boolean>(false);
@@ -480,6 +493,41 @@ export default function BiddingToolsSection({
     void searchNotices();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keyChecked, hasKey]);
+
+  const openApply = (notice?: BidNotice) => {
+    setApplyNotice(notice ? { name: notice.name, no: `${notice.no}${notice.ord ? `-${notice.ord}` : ''}` } : null);
+    setApplyError('');
+    setApplyDoneId('');
+    setApplyOpen(true);
+  };
+
+  const submitApply = async () => {
+    if (applyBusy) return;
+    setApplyError('');
+    setApplyBusy(true);
+    try {
+      const response = await fetch('/api/bidding/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          ...applyForm,
+          noticeName: applyNotice?.name || '',
+          noticeNo: applyNotice?.no || '',
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { ok?: boolean; id?: string; error?: string };
+      if (!response.ok || !data?.ok) {
+        setApplyError(data?.error || '신청을 접수하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+        return;
+      }
+      setApplyDoneId(data.id || '접수');
+      setApplyForm({ company: '', manager: '', contact: '', license: '', memo: '' });
+    } catch {
+      setApplyError('서버에 연결하지 못했습니다. 네트워크 상태를 확인해 주세요.');
+    } finally {
+      setApplyBusy(false);
+    }
+  };
 
   const copyText = async (text: string) => {
     try {
@@ -924,6 +972,14 @@ export default function BiddingToolsSection({
             최근 7일간 게시된 입찰공고를 공고명으로 검색합니다. (공공데이터포털 조회기간 제한 7일)
             {lastQueriedAt ? ` · 마지막 조회 ${lastQueriedAt}` : ''}
           </p>
+          <button
+            type="button"
+            onClick={() => openApply()}
+            className="mt-1 inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#5F574F]/40 bg-[#F7F4EC] px-3 py-2 text-[11px] font-bold text-[#302B26] hover:border-[#5F574F]"
+          >
+            <Building2 size={13} />
+            업체 제휴 · 입찰 분석·투찰가 자문 상담 신청
+          </button>
         </div>
 
         {/* 오류 */}
@@ -989,6 +1045,14 @@ export default function BiddingToolsSection({
                   </p>
                 </div>
                 <div className="mt-2 flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => openApply(notice)}
+                    className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-[#5F574F] px-2.5 py-1.5 text-[10px] font-bold text-[#FAF8F5] hover:bg-[#4A433C]"
+                  >
+                    <Building2 size={12} />
+                    이 공고 분석·자문 신청
+                  </button>
                   <button
                     type="button"
                     onClick={() => applyNoticeAmount(notice)}
@@ -1116,6 +1180,132 @@ export default function BiddingToolsSection({
           </p>
         </div>
       </div>
+
+      {/* ================= 5. 입찰 분석·자문 신청 창 ================= */}
+      {applyOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="bidding-apply-title"
+        >
+          <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-[#FAF8F5] p-4 text-[#1C1917] shadow-2xl sm:rounded-3xl sm:p-6">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-widest text-[#059669]">
+                  BID CONSULTING
+                </p>
+                <h3 id="bidding-apply-title" className="mt-1 text-base font-extrabold">
+                  입찰 분석·자문 신청
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setApplyOpen(false)}
+                className="rounded-lg border border-[#D8CFC0] bg-[#EFE9DC] p-1.5 text-[#302B26]"
+                aria-label="신청 창 닫기"
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            <p className="mt-2 rounded-xl border border-[#059669]/30 bg-[#D1FAE5]/60 px-3 py-2 text-[10.5px] font-medium leading-relaxed text-[#064E3B]">
+              분석·투찰가 자문 상담 신청입니다. 실제 투찰은 보유 면허 업체의 대표자·임직원이 직접
+              진행합니다.
+            </p>
+
+            {applyDoneId ? (
+              <div className="mt-4 rounded-2xl border border-[#059669]/40 bg-[#D1FAE5] p-4">
+                <p className="text-sm font-extrabold text-[#064E3B]">신청이 접수되었습니다.</p>
+                <p className="mt-1 text-[11px] font-medium leading-relaxed text-[#064E3B]">
+                  접수번호 <span className="font-bold tabular-nums">{applyDoneId.slice(0, 8)}</span>
+                  <br />
+                  확인 후 적어 주신 연락처로 연락드리겠습니다. 감사합니다.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setApplyOpen(false)}
+                  className="mt-3 min-h-[40px] w-full rounded-xl bg-[#059669] px-3 py-2 text-xs font-bold text-white"
+                >
+                  닫기
+                </button>
+              </div>
+            ) : (
+              <div className="mt-3 flex flex-col gap-2.5">
+                {applyNotice && (
+                  <div className="rounded-xl border border-[#D8CFC0] bg-[#EFE9DC] px-3 py-2">
+                    <p className="text-[10px] font-bold text-[#44403C]">신청 공고 (자동 입력)</p>
+                    <p className="mt-0.5 text-[11px] font-bold leading-snug text-[#1C1917]">
+                      {applyNotice.name || '공고명 없음'}
+                    </p>
+                    <p className="mt-0.5 text-[10px] font-medium text-[#44403C]">
+                      공고번호 {applyNotice.no || '-'}
+                    </p>
+                  </div>
+                )}
+                {!applyNotice && (
+                  <p className="text-[10.5px] font-medium leading-relaxed text-[#44403C]">
+                    공고 카드의 [이 공고 분석·자문 신청]을 누르면 공고명·공고번호가 자동으로 들어갑니다.
+                  </p>
+                )}
+
+                {(
+                  [
+                    { key: 'company' as const, label: '회사명 *', placeholder: '예: ○○종합건설' },
+                    { key: 'manager' as const, label: '담당자명 *', placeholder: '예: 홍길동' },
+                    { key: 'contact' as const, label: '연락처 *', placeholder: '예: 010-1234-5678' },
+                    { key: 'license' as const, label: '보유 면허·업종', placeholder: '예: 건축공사업, 실내건축공사업' },
+                  ]
+                ).map((field) => (
+                  <label key={field.key} className="flex flex-col gap-1">
+                    <span className="text-[10.5px] font-bold text-[#302B26]">{field.label}</span>
+                    <input
+                      type="text"
+                      value={applyForm[field.key]}
+                      onChange={(e) =>
+                        setApplyForm((prev) => ({ ...prev, [field.key]: e.target.value }))
+                      }
+                      placeholder={field.placeholder}
+                      className="w-full rounded-xl border border-[#D8CFC0] bg-white px-3 py-2.5 text-sm font-semibold outline-none focus:ring-2 focus:ring-[#059669]/40"
+                    />
+                  </label>
+                ))}
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-[10.5px] font-bold text-[#302B26]">메모 (선택)</span>
+                  <textarea
+                    value={applyForm.memo}
+                    onChange={(e) => setApplyForm((prev) => ({ ...prev, memo: e.target.value }))}
+                    rows={3}
+                    placeholder="궁금한 점이나 원하는 상담 내용을 적어 주세요."
+                    className="w-full rounded-xl border border-[#D8CFC0] bg-white px-3 py-2.5 text-[12px] font-medium outline-none focus:ring-2 focus:ring-[#059669]/40"
+                  />
+                </label>
+
+                {applyError && (
+                  <p className="rounded-xl border border-[#BE123C]/40 bg-[#FECDD3]/50 px-3 py-2 text-[11px] font-semibold text-[#9F1239]">
+                    {applyError}
+                  </p>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => void submitApply()}
+                  disabled={applyBusy}
+                  className="mt-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#059669] px-4 py-2.5 text-sm font-extrabold text-white disabled:cursor-wait disabled:opacity-60"
+                >
+                  {applyBusy ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+                  {applyBusy ? '접수 중…' : '신청 접수하기'}
+                </button>
+                <p className="text-[9.5px] font-medium leading-relaxed text-[#8A8378]">
+                  적어 주신 회사명·담당자명·연락처는 상담 진행과 연락 목적으로만 사용하며, 사장님만 볼 수
+                  있습니다.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

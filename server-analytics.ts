@@ -15,7 +15,7 @@
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import type { Express, NextFunction, Request, Response } from "express";
+import type { Express, NextFunction, Request, RequestHandler, Response } from "express";
 import {
   asRecord,
   mergeCountObjects,
@@ -40,6 +40,8 @@ export type AdminAnalytics = {
   event: (name: string) => void;
   /** 외부 저장소에서 누적 통계를 불러오는 작업(서버가 켜질 때 완료를 기다리는 데 쓴다). */
   ready: Promise<void>;
+  /** 관리자 세션 쿠키를 확인하는 미들웨어 — 다른 관리자 전용 라우트에서 재사용한다. */
+  requireAdmin: RequestHandler;
 };
 
 const KEEP_DAYS = 62;
@@ -528,5 +530,6 @@ export function createAdminAnalytics(
       if (clean) recordEvent(clean);
     },
     ready,
+    requireAdmin,
   };
 }
