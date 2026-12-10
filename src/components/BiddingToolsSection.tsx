@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   Check,
@@ -319,6 +319,10 @@ export default function BiddingToolsSection({
   const [searched, setSearched] = useState<boolean>(false);
   const [lastQueriedAt, setLastQueriedAt] = useState<string>('');
   const [copiedKey, setCopiedKey] = useState<string>('');
+  /** 서버(환경변수)에 인증키가 연결돼 있으면 방문자는 키를 넣지 않아도 조회된다. */
+  const [serverKeyReady, setServerKeyReady] = useState<boolean>(false);
+  const [keyChecked, setKeyChecked] = useState<boolean>(false);
+  const autoRanRef = useRef<boolean>(false);
 
   useEffect(() => {
     try {
@@ -332,8 +336,31 @@ export default function BiddingToolsSection({
     }
   }, []);
 
+  // 서버에 인증키가 준비돼 있는지 확인한다(키 값은 내려오지 않는다).
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const response = await fetch(`${G2B_PROXY_PATH}/status`, {
+          headers: { Accept: 'application/json' },
+        });
+        if (response.ok) {
+          const data = (await response.json()) as { serverKey?: boolean };
+          if (!cancelled) setServerKeyReady(Boolean(data?.serverKey));
+        }
+      } catch {
+        /* 확인 실패 시 방문자 키 입력 방식만 사용한다. */
+      } finally {
+        if (!cancelled) setKeyChecked(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const effectiveKey = useMemo(() => serviceKey || envKey, [serviceKey, envKey]);
-  const hasKey = effectiveKey.trim().length > 10;
+  const hasKey = serverKeyReady || effectiveKey.trim().length > 10;
 
   const saveKey = () => {
     const value = keyDraft.trim();
@@ -445,6 +472,14 @@ export default function BiddingToolsSection({
       setLoading(false);
     }
   };
+
+  // 서버 키가 연결돼 있으면 방문자가 아무것도 누르지 않아도 최근 공고를 먼저 보여 준다.
+  useEffect(() => {
+    if (!keyChecked || autoRanRef.current || !hasKey) return;
+    autoRanRef.current = true;
+    void searchNotices();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keyChecked, hasKey]);
 
   const copyText = async (text: string) => {
     try {
@@ -708,7 +743,11 @@ export default function BiddingToolsSection({
                 : 'border-[#A3988B] bg-[#EFE9DC] text-[#44403C]'
             }`}
           >
-            {hasKey ? 'API 키 연결됨' : 'API 키 미연결'}
+            {serverKeyReady && !serviceKey.trim()
+              ? '실시간 조회 연결됨'
+              : hasKey
+                ? 'API 키 연결됨'
+                : 'API 키 미연결'}
           </span>
         </div>
 
@@ -736,6 +775,13 @@ export default function BiddingToolsSection({
               </button>
             </div>
           </div>
+
+          {serverKeyReady && (
+            <p className="mt-2 text-[10px] font-bold leading-relaxed text-[#064E3B]">
+              서버에 공공데이터포털 인증키가 연결되어 있어, 방문자는 키를 입력하지 않아도 나라장터
+              실시간 공고를 바로 볼 수 있습니다. 개인 키를 넣으면 그 키가 우선 사용됩니다.
+            </p>
+          )}
 
           {keyOpen && (
             <div className="mt-2.5 flex flex-col gap-2">
@@ -768,7 +814,8 @@ export default function BiddingToolsSection({
                 </div>
               </div>
               <p className="text-[10px] font-medium leading-relaxed text-[#44403C]">
-                키는 이 브라우저(localStorage)에만 저장되며 서버로 보내지 않습니다.{' '}
+                키는 이 브라우저(localStorage)에만 저장되며, 조회할 때만 이 사이트 서버를 거쳐
+                공공데이터포털로 전달됩니다.{' '}
                 <a
                   href={DATA_GO_KR_PAGE}
                   target="_blank"

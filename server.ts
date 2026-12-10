@@ -271,6 +271,16 @@ const G2B_PROXY_ENDPOINTS: Record<string, string> = {
   servc: "https://apis.data.go.kr/1230000/ad/BidPublicInfoService02/getBidPblancListInfoServc02",
 };
 
+// 프런트엔드가 "서버에 인증키가 준비돼 있는지"만 확인하는 경량 엔드포인트.
+// 키 값 자체는 어떤 형태로도 내려보내지 않는다.
+app.get("/api/bids/status", (_req, res) => {
+  const envKey = String(
+    process.env.G2B_API_KEY || process.env.DATA_GO_KR_SERVICE_KEY || process.env.BID_API_KEY || ""
+  ).trim();
+  res.setHeader("Cache-Control", "no-store");
+  return res.json({ ok: true, serverKey: envKey.length > 10 });
+});
+
 app.get("/api/bids", async (req, res) => {
   analytics.event("bid_lookup");
   const biz = String(req.query.biz || "cnstwk");
