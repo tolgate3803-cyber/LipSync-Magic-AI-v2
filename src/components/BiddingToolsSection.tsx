@@ -581,12 +581,21 @@ export default function BiddingToolsSection({
         collected.push(...result);
       }
       const deduped = Array.from(new Map(collected.map((n) => [n.key, n])).values());
-      deduped.sort((a, b) => {
+      // 마감이 지난 공고는 뒤로 보내고, 아직 열려 있는 공고를 마감 임박 순으로 먼저 보여 준다.
+      const nowTs = Date.now();
+      const closedAt = (n: BidNotice) => {
+        const t = closeTimestamp(n.closeAt);
+        return t > 0 && t < nowTs ? t : 0;
+      };
+      const upcoming = deduped.filter((n) => closedAt(n) === 0);
+      const expired = deduped.filter((n) => closedAt(n) > 0);
+      upcoming.sort((a, b) => {
         const ta = closeTimestamp(a.closeAt) || Number.MAX_SAFE_INTEGER;
         const tb = closeTimestamp(b.closeAt) || Number.MAX_SAFE_INTEGER;
         return ta - tb;
       });
-      setNoticeList(deduped.slice(0, 40));
+      expired.sort((a, b) => closedAt(b) - closedAt(a));
+      setNoticeList([...upcoming, ...expired].slice(0, 40));
       setSearched(true);
       const now = new Date();
       setLastQueriedAt(
@@ -1255,16 +1264,26 @@ export default function BiddingToolsSection({
 
         {!loading && noticeList.length > 0 && (
           <ul className="mt-3 flex flex-col gap-2">
-            {noticeList.map((notice) => (
+            {noticeList.map((notice) => {
+              const closeTs = closeTimestamp(notice.closeAt);
+              const isExpired = closeTs > 0 && closeTs < Date.now();
+              return (
               <li
                 key={notice.key}
-                className="rounded-2xl border border-[#D8CFC0] bg-[#F7F4EC] p-3.5"
+                className={`rounded-2xl border border-[#D8CFC0] bg-[#F7F4EC] p-3.5 ${isExpired ? 'opacity-70' : ''}`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <h4 className="text-xs font-bold leading-snug text-[#1C1917] break-words sm:text-[13px]">
                     {notice.name}
                   </h4>
-                  <BizBadge biz={notice.biz} />
+                  <span className="flex shrink-0 items-center gap-1">
+                    {isExpired && (
+                      <span className="rounded-md border border-[#A3988B] bg-[#E8E0D2] px-1.5 py-0.5 text-[9px] font-bold text-[#5F574F]">
+                        마감
+                      </span>
+                    )}
+                    <BizBadge biz={notice.biz} />
+                  </span>
                 </div>
                 <div className="mt-1.5 grid grid-cols-1 gap-x-3 gap-y-1 text-[10px] font-medium text-[#302B26] sm:grid-cols-2">
                   <p className="break-all">
@@ -1336,7 +1355,8 @@ export default function BiddingToolsSection({
                   )}
                 </div>
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
 
