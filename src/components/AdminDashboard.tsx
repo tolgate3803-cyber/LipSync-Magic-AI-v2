@@ -125,6 +125,7 @@ export default function AdminDashboard({
   const [apps, setApps] = useState<BiddingApplication[]>([]);
   const [appStatuses, setAppStatuses] = useState<string[]>([]);
   const [blocks, setBlocks] = useState<BlockedCompany[]>([]);
+  const [appsStorageError, setAppsStorageError] = useState("");
   const [appsError, setAppsError] = useState("");
   const [appsBusyId, setAppsBusyId] = useState("");
   const [memoDrafts, setMemoDrafts] = useState<Record<string, string>>({});
@@ -147,11 +148,13 @@ export default function AdminDashboard({
         items?: BiddingApplication[];
         statuses?: string[];
         blocks?: BlockedCompany[];
+        storage?: { enabled?: boolean; state?: string; lastError?: string | null };
       };
       if (data?.ok) {
         setApps(Array.isArray(data.items) ? data.items : []);
         setAppStatuses(Array.isArray(data.statuses) ? data.statuses : []);
         setBlocks(Array.isArray(data.blocks) ? data.blocks : []);
+        setAppsStorageError(data.storage?.state === "error" ? data.storage.lastError || "연결 오류" : "");
         setAppsError("");
       }
     } catch {
@@ -632,6 +635,12 @@ export default function AdminDashboard({
               </p>
               {appsError ? (
                 <p className="mt-2 rounded-xl bg-[#FDECEC] px-3 py-2 text-[12.5px] font-semibold text-[#B3261E]">{appsError}</p>
+              ) : null}
+              {appsStorageError ? (
+                <p className="mt-2 rounded-xl bg-[#FFF7E6] px-3 py-2 text-[12.5px] font-medium text-[#8A5A00]">
+                  저장소 연결이 잠시 불안정합니다({appsStorageError}). 목록이 비어 보이면 [신청 목록 새로고침]을
+                  한 번 더 눌러 주세요. 저장은 연결이 회복된 뒤에만 이뤄져 기존 신청이 지워지지 않습니다.
+                </p>
               ) : null}
 
               {apps.length === 0 ? (

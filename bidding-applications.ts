@@ -244,9 +244,22 @@ export function registerBiddingApplications(
     storage.lastSyncAt = new Date().toISOString();
   };
 
-  /** 저장은 한 번에 하나만 돌리고, 그 사이 변경은 이어서 한 번 더 저장합니다. */
+  /**
+   * 저장은 한 번에 하나만 돌리고, 그 사이 변경은 이어서 한 번 더 저장합니다.
+   * 원격 목록을 한 번도 읽지 못한 상태에서 저장하면 다른 신청·차단 내역을 덮어쓸 수 있으므로,
+   * 먼저 읽기를 다시 시도하고 그래도 실패하면 이번 저장은 건너뜁니다.
+   */
   const persist = async () => {
     if (!c.enabled) return;
+    if (!loaded) {
+      await ensureLoaded();
+      if (!loaded) {
+        storage.state = "error";
+        storage.lastError = storage.lastError || "원격 저장소를 읽지 못해 저장을 건너뛰었습니다.";
+        console.warn("[bidding-apps] 원격 목록을 읽지 못해 이번 저장을 건너뜁니다(덮어쓰기 방지).");
+        return;
+      }
+    }
     if (saving) {
       dirty = true;
       return saving;
@@ -269,7 +282,7 @@ export function registerBiddingApplications(
   };
 
   /** 원격 문서를 한 번만 읽어 메모리에 올린다(첫 요청 전에 기다리지 않아도 되게 캐시). */
-  const ensureLoaded = async () => {
+  const ensureLoaded = async (): Promise<void> => {
     if (loaded || !c.enabled) return;
     if (loading) return loading;
     loading = (async () => {
@@ -376,6 +389,13 @@ export function registerBiddingApplications(
       return;
     }
     await ensureLoaded();
+    if (c.enabled && !loaded) {
+      res.status(503).json({
+        ok: false,
+        error: "지금 접수 저장소 연결이 잠시 불안정합니다. 1분 뒤에 다시 신청해 주세요.",
+      });
+      return;
+    }
     const body = req.body || {};
     const company = clean(body.company, 80);
     const manager = clean(body.manager, 40);
