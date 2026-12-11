@@ -2968,6 +2968,20 @@ export default function App() {
             {/* Intro Video Card (첫 화면 고정) */}
             <IntroVideoSection />
 
+            {/* 📖 1분 사용 가이드 (소개 영상 바로 아래) */}
+            <details className="bg-[#E8E0D2] rounded-2xl border border-[#D8CFC0] shadow-[0_6px_24px_rgba(15,23,42,0.10)] p-5 text-left" open>
+              <summary className="cursor-pointer text-sm font-black text-[#1C1917] flex items-center justify-between gap-2">
+                <span>📖 1분 사용 가이드 (처음이신가요?)</span>
+                <span className="text-[11px] text-[#5F574F] font-bold">접기 / 펼치기</span>
+              </summary>
+              <ol className="mt-3 space-y-2 text-xs text-[#302B26] font-medium leading-relaxed list-decimal pl-4">
+                <li><strong className="text-[#1C1917]">견적 확인</strong> — 1번 [스마트 견적 &amp; 엑셀]에서 바닥면적·층수를 넣으면 42개 공정 금액이 바로 계산됩니다. 등급별 평당 단가도 함께 비교해 보세요.</li>
+                <li><strong className="text-[#1C1917]">도면 올리기</strong> — 아래 [뒷장]으로 2번 [도면 3D 변환기]에 가서 평면도 사진을 올리고 '3D 완공 실물 가상 렌더링하기'를 누릅니다. AI 이미지 서비스에 연결되지 않으면 가짜 그림 대신 안내가 표시됩니다.</li>
+                <li><strong className="text-[#1C1917]">출력·상담</strong> — '견적서 인쇄 / PDF 저장'으로 A4 견적서를 만들고, '상담·문의'로 바로 문의합니다. 엑셀 파일도 내려받을 수 있습니다.</li>
+              </ol>
+              <p className="mt-3 text-[11px] text-[#5F574F] font-bold">화면 순서: 1번 스마트 견적 &amp; 엑셀 · 2번 도면 3D 변환기 · 3번 유튜브 동영상 · 4번 아바타 브리핑</p>
+            </details>
+
             {/* 🏛️ 견적 / 입찰 서브탭 */}
             <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[#D8CFC0] bg-[#E8E0D2] p-1.5">
               <button
@@ -5652,20 +5666,6 @@ export default function App() {
             transition={{ duration: 0.25 }}
             className="w-full flex-1 flex flex-col max-w-4xl mx-auto gap-6 text-[#1C1917]"
           >
-            {/* 📖 1분 사용 가이드 */}
-            <details className="bg-[#E8E0D2] rounded-2xl border border-[#D8CFC0] shadow-[0_6px_24px_rgba(15,23,42,0.10)] p-5 text-left" open>
-              <summary className="cursor-pointer text-sm font-black text-[#1C1917] flex items-center justify-between gap-2">
-                <span>📖 1분 사용 가이드 (처음이신가요?)</span>
-                <span className="text-[11px] text-[#5F574F] font-bold">접기 / 펼치기</span>
-              </summary>
-              <ol className="mt-3 space-y-2 text-xs text-[#302B26] font-medium leading-relaxed list-decimal pl-4">
-                <li><strong className="text-[#1C1917]">도면 올리기</strong> — [도면 3D 변환기]에서 평면도 사진을 올리고 '3D 완공 실물 가상 렌더링하기'를 누릅니다. AI 이미지 서비스에 연결되지 않으면 가짜 그림 대신 안내가 표시됩니다.</li>
-                <li><strong className="text-[#1C1917]">견적 확인</strong> — [스마트 견적 &amp; 엑셀]에서 바닥면적·층수를 넣으면 42개 공정 금액이 바로 계산됩니다. 등급별 평당 단가도 함께 비교해 보세요.</li>
-                <li><strong className="text-[#1C1917]">출력·상담</strong> — '견적서 인쇄 / PDF 저장'으로 A4 견적서를 만들고, '상담·문의'로 바로 문의합니다. 엑셀 파일도 내려받을 수 있습니다.</li>
-              </ol>
-            </details>
-
-
             {/* Header / Intro */}
             <div className="bg-[#E8E0D2] rounded-2xl border border-[#D8CFC0] shadow-[0_6px_24px_rgba(15,23,42,0.10)] p-5 sm:p-6 text-left">
               <div className="flex items-center gap-1.5 text-xs font-bold text-[#064E3B] mb-1">
