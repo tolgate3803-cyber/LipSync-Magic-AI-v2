@@ -597,5 +597,203 @@ export function registerBiddingApplications(
     res.json({ ok: true, blocks, item: linked || null });
   });
 
+  // ── 나라장터 개찰결과(낙찰정보) 조회 ─────────────────────────
+  // 입찰공고번호로 나라장터 낙찰정보서비스(ScsbidInfoService)를 조회해
+  // 최종낙찰 업체와 신청 업체를 대조한다. 인증키에 이 서비스 활용신청이 없으면
+  // 오류로 멈추지 않고 '활용신청 필요' 안내와 직접 확인 링크를 돌려준다.
+  const RESULT_ENDPOINTS: Array<{ biz: "cnstwk" | "servc" | "thng"; op: string }> = [
+    { biz: "cnstwk", op: "getScsbidListSttusCnstwk" },
+    { biz: "servc", op: "getScsbidListSttusServc" },
+    { biz: "thng", op: "getScsbidListSttusThng" },
+  ];
+  const G2B_RESULT_BASE = "https://apis.data.go.kr/1230000/as/ScsbidInfoService";
+  const RESULT_LINKS = [
+    { label: "공공데이터포털 · 낙찰정보서비스 활용신청", url: "https://www.data.go.kr/data/15129397/openapi.do" },
+    { label: "나라장터에서 공고번호로 직접 확인", url: "https://www.g2b.go.kr" },
+  ];
+  const resultCache = new Map<string, { at: number; payload: Record<string, unknown> }>();
+
+  const g2bKey = (): string =>
+    String(process.env.G2B_API_KEY || process.env.DATA_GO_KR_SERVICE_KEY || process.env.BID_API_KEY || "").trim();
+
+  const keyParamOf = (key: string) => (/%[0-9A-Fa-f]{2}/.test(key) ? key : encodeURIComponent(key));
+
+  const normCompany = (value: unknown): string =>
+    String(typeof value === "string" ? value : "")
+      .replace(/[^0-9a-z가-힣]/gi, "")
+      .toLowerCase();
+
+  const pick = (row: any, names: string[]): string => {
+    for (const name of names) {
+      const value = row?.[name];
+      if (typeof value === "string" && value.trim()) return value.trim();
+      if (typeof value === "number" && Number.isFinite(value)) return String(value);
+    }
+    return "";
+  };
+
+  type ResultEntry = { company: string; bizNo: string; amount: number; rank: string; openedAt: string };
+
+  const parseG2bItems = (body: any): { items?: any[]; error?: { code: string; msg: string } } => {
+    const headerError = body?.OpenAPI_ServiceResponse?.cmmMsgHeader;
+    if (headerError) {
+      return {
+        error: {
+          code: String(headerError.returnReasonCode || headerError.resultCode || ""),
+          msg: String(headerError.errMsg || headerError.returnAuthMsg || "오류"),
+        },
+      };
+    }
+    const header = body?.response?.header;
+    const code = String(header?.resultCode ?? "");
+    if (code && code !== "00" && code !== "0") {
+      return { error: { code, msg: String(header?.resultMsg || "오류") } };
+    }
+    let items = body?.response?.body?.items?.item;
+    if (items && !Array.isArray(items)) items = [items];
+    return { items: Array.isArray(items) ? items : [] };
+  };
+
+  app.get("/api/admin/bidding-result", options.requireAdmin, async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    const bidNtceNo = clean(req.query.bidNtceNo, 30).replace(/[^0-9A-Za-z]/g, "");
+    const bidNtceOrd = bizDigits(req.query.bidNtceOrd).slice(0, 3);
+    const company = clean(req.query.company, 80);
+    const bizNo = bizDigits(req.query.bizNo);
+    if (bidNtceNo.length < 6) {
+      res.status(400).json({ ok: false, status: "error", message: "공고번호가 없어 개찰결과를 조회할 수 없습니다." });
+      return;
+    }
+    const key = g2bKey();
+    if (key.length < 10) {
+      res.json({
+        ok: true,
+        status: "no-key",
+        message: "서버에 나라장터 인증키(G2B_API_KEY)가 없어 개찰결과를 자동으로 불러오지 못했습니다.",
+        notice: { no: bidNtceNo, ord: bidNtceOrd },
+        links: RESULT_LINKS,
+      });
+      return;
+    }
+
+    const cacheKey = `${bidNtceNo}|${bidNtceOrd}`;
+    const cached = resultCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < 3 * 60 * 1000) {
+      res.json(cached.payload);
+      return;
+    }
+
+    let needApproval = false;
+    let apiError = "";
+    let entries: ResultEntry[] = [];
+    for (const target of RESULT_ENDPOINTS) {
+      const params = new URLSearchParams({
+        pageNo: "1",
+        numOfRows: "20",
+        inqryDiv: "1",
+        type: "json",
+        bidNtceNo,
+      });
+      const url = `${G2B_RESULT_BASE}/${target.op}?${params.toString()}&serviceKey=${keyParamOf(key)}`;
+      try {
+        const upstream = await fetch(url, {
+          headers: { Accept: "application/json" },
+          signal: AbortSignal.timeout(20000),
+        });
+        const text = await upstream.text();
+        let body: any = null;
+        try {
+          body = JSON.parse(text);
+        } catch {
+          // XML로 오는 오류 응답은 키워드로만 판별한다.
+          if (/SERVICE_KEY_IS_NOT_REGISTERED|SERVICE_ACCESS_DENIED|PERMISSION_DENIED/i.test(text)) needApproval = true;
+          apiError = apiError || "낙찰정보 응답을 해석하지 못했습니다.";
+          if (needApproval) break;
+          continue;
+        }
+        const parsed = parseG2bItems(body);
+        if (parsed.error) {
+          apiError = `${parsed.error.code} ${parsed.error.msg}`.trim();
+          if (["30", "20", "12"].includes(parsed.error.code)) {
+            needApproval = true;
+            break;
+          }
+          continue;
+        }
+        const rows = (parsed.items || []).filter((row) => {
+          const no = pick(row, ["bidNtceNo", "bidNtceNo"]) || bidNtceNo;
+          return !no || String(no) === bidNtceNo;
+        });
+        const mapped: ResultEntry[] = rows.map((row) => ({
+          company: pick(row, ["bidwinnrNm", "bidwinnrCorpNm", "winnrNm", "corpNm"]),
+          bizNo: bizDigits(pick(row, ["bidwinnrBizno", "bidwinnrBizNo", "winnrBizno", "bizno"])),
+          amount: Number(pick(row, ["sucsfbidAmt", "sucsfBidAmt", "sbidAmt", "bidAmt"]).replace(/[^0-9]/g, "")) || 0,
+          rank: pick(row, ["rnk", "bidRnk", "opengRnk"]),
+          openedAt: pick(row, ["rlOpengDt", "opengDt", "bidOpengDt"]),
+        }));
+        if (mapped.length > 0) {
+          entries = mapped;
+          break;
+        }
+      } catch (err) {
+        apiError = (err as Error)?.message || String(err);
+      }
+    }
+
+    const links = RESULT_LINKS;
+    let payload: Record<string, unknown>;
+    if (needApproval) {
+      payload = {
+        ok: true,
+        status: "need-approval",
+        message:
+          "낙찰정보 API(조달청_나라장터 낙찰정보서비스) 추가 활용신청이 필요합니다. 공공데이터포털에서 활용신청(자동승인)하면 이 버튼으로 바로 개찰결과가 조회됩니다.",
+        detail: apiError,
+        notice: { no: bidNtceNo, ord: bidNtceOrd },
+        links,
+      };
+    } else if (entries.length === 0) {
+      payload = {
+        ok: true,
+        status: apiError ? "error" : "no-result",
+        message: apiError
+          ? `낙찰정보를 불러오지 못했습니다. (${apiError})`
+          : "아직 개찰 전이거나 낙찰정보가 없습니다. 개찰이 끝난 뒤 다시 눌러 확인해 주세요.",
+        notice: { no: bidNtceNo, ord: bidNtceOrd },
+        links,
+      };
+    } else {
+      // 최종낙찰(1순위) 업체를 골라 신청 업체와 대조한다.
+      const sorted = [...entries].sort((a, b) => (Number(a.rank) || 99) - (Number(b.rank) || 99));
+      const winner = sorted.find((row) => row.company) || sorted[0];
+      const winnerName = normCompany(winner.company);
+      const applicantName = normCompany(company);
+      const sameBizNo = Boolean(bizNo) && winner.bizNo === bizNo;
+      const sameName =
+        Boolean(winnerName) &&
+        Boolean(applicantName) &&
+        (winnerName === applicantName ||
+          winnerName.includes(applicantName) ||
+          applicantName.includes(winnerName));
+      payload = {
+        ok: true,
+        status: sameBizNo || sameName ? "won" : "lost",
+        message:
+          sameBizNo || sameName
+            ? `당첨(낙찰 일치) — 최종낙찰 업체 ${winner.company}`
+            : `탈락(타업체 낙찰) — 최종낙찰 업체 ${winner.company || "확인 불가"}`,
+        notice: { no: bidNtceNo, ord: bidNtceOrd },
+        applicant: { company, bizNo },
+        winner,
+        entries: sorted.slice(0, 5),
+        links,
+      };
+    }
+    // 활용신청 필요·오류는 짧게, 정상 결과는 3분간 기억해 호출 한도를 아낀다.
+    resultCache.set(cacheKey, { at: Date.now(), payload });
+    if (resultCache.size > 300) resultCache.delete(resultCache.keys().next().value as string);
+    res.json(payload);
+  });
+
   return { ready };
 }

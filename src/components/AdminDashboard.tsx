@@ -75,6 +75,29 @@ const settleTone = (status: string) => {
   }
 };
 
+type BidResult = {
+  ok?: boolean;
+  status?: "won" | "lost" | "no-result" | "need-approval" | "no-key" | "error";
+  message?: string;
+  detail?: string;
+  winner?: { company: string; bizNo: string; amount: number; rank: string; openedAt: string } | null;
+  entries?: Array<{ company: string; bizNo: string; amount: number; rank: string; openedAt: string }>;
+  links?: Array<{ label: string; url: string }>;
+};
+
+const resultTone = (status: string | undefined) => {
+  switch (status) {
+    case "won":
+      return "border-[#059669]/40 bg-[#D1FAE5] text-[#064E3B]";
+    case "lost":
+      return "border-[#F59E0B]/45 bg-[#FEF3C7] text-[#92400E]";
+    case "no-result":
+      return "border-[#D8CFC0] bg-[#F3EEE3] text-[#5B554C]";
+    default:
+      return "border-[#BE123C]/35 bg-[#FEE2E2] text-[#9F1239]";
+  }
+};
+
 /** 입찰 참여금 정산 원클릭 버튼 */
 const SETTLE_ACTIONS: Array<{ label: string; value: string; danger?: boolean }> = [
   { label: "예치금 10% 확인", value: "예치금 10% 확인" },
@@ -131,6 +154,8 @@ export default function AdminDashboard({
   const [memoDrafts, setMemoDrafts] = useState<Record<string, string>>({});
   const [blockDraft, setBlockDraft] = useState({ company: "", bizNo: "", reason: "" });
   const [blockBusy, setBlockBusy] = useState("");
+  const [results, setResults] = useState<Record<string, BidResult>>({});
+  const [resultBusy, setResultBusy] = useState("");
 
   const loadApps = useCallback(async () => {
     try {
@@ -293,6 +318,51 @@ export default function AdminDashboard({
       return;
     }
     await patchApp(app, { settleStatus: value });
+  };
+
+  /** 나라장터 개찰결과를 불러와 이 신청 업체가 낙찰인지 대조한다. */
+  const lookupBidResult = async (app: BiddingApplication) => {
+    if (resultBusy) return;
+    if (!app.noticeNo) {
+      setResults((prev) => ({
+        ...prev,
+        [app.id]: { ok: false, status: "error", message: "이 신청에는 공고번호가 없어 개찰결과를 조회할 수 없습니다." },
+      }));
+      return;
+    }
+    setResultBusy(app.id);
+    try {
+      const [bidNtceNo, bidNtceOrd] = app.noticeNo.split("-");
+      const params = new URLSearchParams({
+        bidNtceNo: bidNtceNo || "",
+        bidNtceOrd: bidNtceOrd || "",
+        company: app.company || "",
+        bizNo: app.bizNo || "",
+      });
+      const res = await fetch(`/api/admin/bidding-result?${params.toString()}`, {
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: AbortSignal.timeout(30000),
+      });
+      if (res.status === 401) {
+        setPhase("login");
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as BidResult;
+      setResults((prev) => ({
+        ...prev,
+        [app.id]: data?.message
+          ? data
+          : { ok: false, status: "error", message: "개찰결과를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요." },
+      }));
+    } catch {
+      setResults((prev) => ({
+        ...prev,
+        [app.id]: { ok: false, status: "error", message: "서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요." },
+      }));
+    } finally {
+      setResultBusy("");
+    }
   };
 
   const addBlockManually = async () => {
@@ -712,7 +782,17 @@ export default function AdminDashboard({
                       </div>
 
                       <div className="mt-3 rounded-xl border border-[#EFE8DA] bg-[#FBF8F1] p-2.5">
-                        <p className="text-[11.5px] font-bold text-[#6B6459]">참여금 정산 · 원클릭 기록</p>
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <p className="text-[11.5px] font-bold text-[#6B6459]">참여금 정산 · 원클릭 기록</p>
+                          <button
+                            type="button"
+                            onClick={() => void lookupBidResult(app)}
+                            disabled={resultBusy === app.id}
+                            className="min-h-[36px] rounded-lg border border-[#5F574F] bg-[#5F574F] px-2.5 py-1.5 text-[11.5px] font-bold text-[#FAF8F5] hover:bg-[#4A433C] disabled:opacity-60"
+                          >
+                            {resultBusy === app.id ? "조회 중…" : "🔍 개찰결과 조회"}
+                          </button>
+                        </div>
                         <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                           {SETTLE_ACTIONS.map((action) => {
                             const active = app.settleStatus === action.value;
@@ -738,6 +818,56 @@ export default function AdminDashboard({
                             );
                           })}
                         </div>
+                        {results[app.id] ? (
+                          <div
+                            className={`mt-2 rounded-xl border px-2.5 py-2 text-[11.5px] leading-relaxed ${resultTone(
+                              results[app.id].status,
+                            )}`}
+                          >
+                            <p className="font-extrabold">{results[app.id].message}</p>
+                            {results[app.id].winner ? (
+                              <p className="mt-0.5 font-medium">
+                                최종낙찰 {results[app.id].winner?.company || "-"} · 사업자번호{" "}
+                                {showBizNo(results[app.id].winner?.bizNo || "")} · 낙찰금액{" "}
+                                {won(results[app.id].winner?.amount)}원
+                                {results[app.id].winner?.openedAt ? ` · 개찰 ${results[app.id].winner?.openedAt}` : ""}
+                              </p>
+                            ) : null}
+                            {results[app.id].status === "won" ? (
+                              <button
+                                type="button"
+                                onClick={() => void settleApp(app, "낙찰 · 잔금 90% 완납")}
+                                className="mt-1.5 min-h-[34px] rounded-lg border border-[#059669]/50 bg-white px-2.5 py-1 text-[11px] font-bold text-[#064E3B]"
+                              >
+                                이 결과로 ‘낙찰 · 잔금 90% 완납’ 기록
+                              </button>
+                            ) : null}
+                            {results[app.id].status === "lost" ? (
+                              <button
+                                type="button"
+                                onClick={() => void settleApp(app, "미낙찰 · 환불 완료")}
+                                className="mt-1.5 min-h-[34px] rounded-lg border border-[#F59E0B]/60 bg-white px-2.5 py-1 text-[11px] font-bold text-[#92400E]"
+                              >
+                                이 결과로 ‘미낙찰 · 환불 완료’ 기록
+                              </button>
+                            ) : null}
+                            {results[app.id].links?.length ? (
+                              <div className="mt-1.5 flex flex-col gap-1">
+                                {results[app.id].links?.map((link) => (
+                                  <a
+                                    key={link.url}
+                                    href={link.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-[11px] font-bold underline underline-offset-2"
+                                  >
+                                    {link.label} ↗
+                                  </a>
+                                ))}
+                              </div>
+                            ) : null}
+                          </div>
+                        ) : null}
                         <p className="mt-1.5 text-[10.5px] leading-relaxed text-[#8A8378]">
                           단추를 누르면 정산 상태만 기록됩니다. 실제 입금·환불을 확인한 뒤 누르세요.
                           {" "}
