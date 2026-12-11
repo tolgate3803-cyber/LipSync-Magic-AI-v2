@@ -1,17 +1,23 @@
 /**
- * 입찰 분석·자문 신청 접수 (제휴 업체 신청 관리)
+ * 입찰 분석·자문 신청 접수 (제휴 업체 신청 관리) + 입찰 참여금 정산·미납 업체 차단
  *
- * - 방문자는 공고 카드에서 "이 공고 분석·자문 신청"을 눌러 회사명·담당자·연락처 등을 남깁니다.
+ * - 방문자는 공고 카드에서 "이 공고 분석·자문 신청"을 눌러 회사명·사업자등록번호·담당자·연락처 등을 남깁니다.
  *   (POST /api/bidding/apply — 공개)
- * - 신청 목록은 사장님(#admin, ADMIN_PASSWORD 인증)만 읽고 고칠 수 있습니다.
- *   (GET/PATCH/DELETE /api/admin/bidding-applications)
+ * - 입찰 참여금은 기본 약정금 100,000원 기준으로 예치금 10%(10,000원)·잔금 90%(90,000원)로 나눠 기록합니다.
+ *   ※ 실제 PG 자동결제·자동이체·자동환불이 아닙니다. 사이트는 조건 안내와 정산 기록만 담당하고,
+ *     입금·환불은 관리자가 확인해 상태를 남깁니다.
+ * - 신청 목록·차단 목록은 사장님(#admin, ADMIN_PASSWORD 인증)만 읽고 고칠 수 있습니다.
+ *   (GET/PATCH/DELETE /api/admin/bidding-applications, GET/POST/DELETE /api/admin/bidding-blocks)
+ * - 미납(낙찰 후 잔금 90% 미입금)으로 차단된 업체명·사업자등록번호는 영구 차단 목록에 남고,
+ *   같은 이름 또는 같은 사업자등록번호로 다시 신청하면 서버가 403으로 거부합니다.
  * - Render 무료 플랜은 재시작 때 파일이 사라지므로 방문 통계와 같은 방식으로
  *   Firebase Firestore 문서(configs/jip1_bidding_apps_v1)에 바로 저장합니다.
- * - 저장하는 개인정보는 신청서에 적힌 회사명·담당자명·연락처·면허/업종·메모뿐입니다.
+ *   같은 문서의 payload 필드에 신청 목록, blocks 필드에 차단 목록을 함께 저장합니다.
+ * - 저장하는 개인정보는 신청서에 적힌 회사명·사업자등록번호·담당자명·연락처·면허/업종·메모뿐입니다.
  *   접속 IP나 브라우저 정보는 저장하지 않습니다.
  */
 import crypto from "crypto";
-import type { Express, NextFunction, Request, RequestHandler, Response } from "express";
+import type { Express, Request, RequestHandler, Response } from "express";
 
 const DEFAULT_PROJECT_ID = "gen-lang-client-0252291188";
 const DEFAULT_DATABASE_ID = "ai-studio-43592f94-3fb9-49c8-9989-3d96e7fb1737";
@@ -19,14 +25,32 @@ const DEFAULT_DATABASE_ID = "ai-studio-43592f94-3fb9-49c8-9989-3d96e7fb1737";
 const DEFAULT_WEB_API_KEY = "AIzaSyA5_NFlb1fgePmDS27ZKir0Hz1IXm6W1KI";
 const DOC_ID = "jip1_bidding_apps_v1";
 
+/** 신청 진행 상태(상담·투찰 흐름) */
 export const BIDDING_STATUSES = ["상담대기", "약정완료", "투찰진행", "낙찰·정산", "종료"] as const;
 export type BiddingStatus = (typeof BIDDING_STATUSES)[number];
+
+/** 참여금 정산 상태(예치금 10% · 잔금 90%) */
+export const SETTLE_STATUSES = [
+  "참여금 안내 전",
+  "예치금 10% 확인",
+  "미낙찰 · 환불 완료",
+  "낙찰 · 잔금 90% 완납",
+  "90% 미납 · 차단",
+] as const;
+export type SettleStatus = (typeof SETTLE_STATUSES)[number];
+
+/** 기본 참여 약정금(원). 예치금 10% + 잔금 90%로 나뉩니다. */
+export const DEFAULT_FEE_TOTAL = 100000;
+
+export const BLOCKED_MESSAGE =
+  "미납 이력으로 입찰 참여가 제한된 업체/사업자번호입니다. 본 사이트의 모든 입찰 참여가 제한되며, 문의는 사이트 관리자에게 연락해 주세요.";
 
 type Application = {
   id: string;
   createdAt: string;
   updatedAt: string;
   company: string;
+  bizNo: string;
   manager: string;
   contact: string;
   license: string;
@@ -35,6 +59,33 @@ type Application = {
   memo: string;
   status: BiddingStatus;
   adminMemo: string;
+  /** 참여 약정금(원) */
+  feeTotal: number;
+  /** 예치금 10%(원) */
+  depositAmount: number;
+  /** 잔금 90%(원) */
+  balanceAmount: number;
+  settleStatus: SettleStatus;
+  /** 예치금 확인 시각 */
+  depositConfirmedAt: string;
+  /** 미낙찰 환불 처리 시각 */
+  refundedAt: string;
+  /** 잔금 90% 완납 시각 */
+  settledAt: string;
+  /** 미납으로 차단된 시각 */
+  blockedAt: string;
+};
+
+/** 미납으로 입찰 참여가 영구 제한된 업체 */
+type BlockedCompany = {
+  id: string;
+  company: string;
+  bizNo: string;
+  reason: string;
+  blockedAt: string;
+  /** 차단을 발생시킨 신청 id(수동 등록이면 빈 문자열) */
+  applicationId: string;
+  noticeName: string;
 };
 
 type StorageStatus = {
@@ -45,6 +96,7 @@ type StorageStatus = {
 };
 
 const LIMIT = 500;
+const BLOCK_LIMIT = 1000;
 
 function cfg() {
   return {
@@ -68,39 +120,118 @@ const clean = (value: unknown, max: number): string => {
   return value.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max);
 };
 
+/** 사업자등록번호는 숫자만 남겨 10자리로 비교합니다(하이픈 무시). */
+const bizDigits = (value: unknown): string =>
+  String(typeof value === "string" ? value : "")
+    .replace(/[^0-9]/g, "")
+    .slice(0, 10);
+
+/** 업체명 비교용: 공백·대소문자 무시 */
+const nameKey = (value: unknown): string =>
+  String(typeof value === "string" ? value : "")
+    .replace(/\s+/g, "")
+    .toLowerCase();
+
+const feeParts = (feeTotal: number) => {
+  const total = Math.round(feeTotal);
+  const deposit = Math.round(total * 0.1);
+  return { feeTotal: total, depositAmount: deposit, balanceAmount: total - deposit };
+};
+
 export function registerBiddingApplications(
   app: Express,
   options: { requireAdmin: RequestHandler; event?: (name: string) => void },
 ): { ready: Promise<void> } {
   const c = cfg();
   let items: Application[] = [];
+  let blocks: BlockedCompany[] = [];
   const storage: StorageStatus = { enabled: c.enabled, state: "idle", lastSyncAt: null, lastError: null };
   let saving: Promise<void> | null = null;
   let dirty = false;
+  /** 저장 전에 꼭 한 번은 원격 문서를 읽어, 다른 서버가 남긴 차단 목록을 덮어쓰지 않게 한다. */
+  let loaded = false;
+  let loading: Promise<void> | null = null;
 
-  const readRemote = async (): Promise<Application[] | null> => {
+  const parseArray = <T,>(raw: unknown): T[] => {
+    if (typeof raw !== "string" || !raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as T[]) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const normalizeItem = (row: any): Application => {
+    const parts = feeParts(
+      Number.isFinite(Number(row?.feeTotal)) && Number(row.feeTotal) > 0
+        ? Number(row.feeTotal)
+        : DEFAULT_FEE_TOTAL,
+    );
+    const settle = (SETTLE_STATUSES as readonly string[]).includes(row?.settleStatus)
+      ? (row.settleStatus as SettleStatus)
+      : "참여금 안내 전";
+    return {
+      ...row,
+      bizNo: bizDigits(row?.bizNo),
+      feeTotal: parts.feeTotal,
+      depositAmount: parts.depositAmount,
+      balanceAmount: parts.balanceAmount,
+      settleStatus: settle,
+      status: (BIDDING_STATUSES as readonly string[]).includes(row?.status)
+        ? (row.status as BiddingStatus)
+        : "상담대기",
+      adminMemo: typeof row?.adminMemo === "string" ? row.adminMemo : "",
+      depositConfirmedAt: typeof row?.depositConfirmedAt === "string" ? row.depositConfirmedAt : "",
+      refundedAt: typeof row?.refundedAt === "string" ? row.refundedAt : "",
+      settledAt: typeof row?.settledAt === "string" ? row.settledAt : "",
+      blockedAt: typeof row?.blockedAt === "string" ? row.blockedAt : "",
+    };
+  };
+
+  const normalizeBlock = (row: any): BlockedCompany => ({
+    id: typeof row?.id === "string" && row.id ? row.id : crypto.randomBytes(8).toString("hex"),
+    company: typeof row?.company === "string" ? row.company : "",
+    bizNo: bizDigits(row?.bizNo),
+    reason: typeof row?.reason === "string" ? row.reason : "",
+    blockedAt: typeof row?.blockedAt === "string" ? row.blockedAt : new Date().toISOString(),
+    applicationId: typeof row?.applicationId === "string" ? row.applicationId : "",
+    noticeName: typeof row?.noticeName === "string" ? row.noticeName : "",
+  });
+
+  const readRemote = async (): Promise<{ items: Application[]; blocks: BlockedCompany[] } | null> => {
     const res = await fetch(docUrl(c), { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(12000) });
-    if (res.status === 404) return null;
+    if (res.status === 404) return { items: [], blocks: [] };
     if (!res.ok) throw new Error(`GET ${res.status}`);
     const body: any = await res.json();
-    const raw = body?.fields?.payload?.stringValue;
-    if (typeof raw !== "string" || !raw) return null;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as Application[]) : null;
+    return {
+      items: parseArray<Application>(body?.fields?.payload?.stringValue)
+        .filter((row) => row && typeof row.id === "string")
+        .slice(-LIMIT)
+        .map(normalizeItem),
+      blocks: parseArray<BlockedCompany>(body?.fields?.blocks?.stringValue)
+        .filter((row) => row && typeof row === "object")
+        .slice(-BLOCK_LIMIT)
+        .map(normalizeBlock),
+    };
   };
 
   const writeRemote = async () => {
     const payload = JSON.stringify(items);
+    const blockPayload = JSON.stringify(blocks);
     const res = await fetch(docUrl(c), {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         fields: {
           payload: { stringValue: payload },
+          blocks: { stringValue: blockPayload },
           updatedAt: { integerValue: String(Date.now()) },
           site: { stringValue: "jip1" },
-          version: { integerValue: "1" },
-          checksum: { stringValue: crypto.createHash("sha256").update(payload).digest("hex").slice(0, 32) },
+          version: { integerValue: "2" },
+          checksum: {
+            stringValue: crypto.createHash("sha256").update(`${payload}|${blockPayload}`).digest("hex").slice(0, 32),
+          },
         },
       }),
       signal: AbortSignal.timeout(15000),
@@ -129,7 +260,7 @@ export function registerBiddingApplications(
       } catch (err) {
         storage.state = "error";
         storage.lastError = (err as Error)?.message || String(err);
-        console.warn("[bidding-apps] 신청 내역 저장 실패:", storage.lastError);
+        console.warn("[bidding-apps] 신청·차단 내역 저장 실패:", storage.lastError);
       } finally {
         saving = null;
       }
@@ -137,32 +268,86 @@ export function registerBiddingApplications(
     return saving;
   };
 
+  /** 원격 문서를 한 번만 읽어 메모리에 올린다(첫 요청 전에 기다리지 않아도 되게 캐시). */
+  const ensureLoaded = async () => {
+    if (loaded || !c.enabled) return;
+    if (loading) return loading;
+    loading = (async () => {
+      try {
+        const remote = await readRemote();
+        if (remote) {
+          items = remote.items;
+          blocks = remote.blocks;
+          storage.state = "ok";
+          storage.lastSyncAt = new Date().toISOString();
+          console.log(
+            `[bidding-apps] 저장된 자문 신청 ${items.length}건 · 차단 업체 ${blocks.length}곳을 불러왔습니다.`,
+          );
+        }
+        loaded = true;
+      } catch (err) {
+        storage.state = "error";
+        storage.lastError = (err as Error)?.message || String(err);
+        console.warn("[bidding-apps] 신청 내역 불러오기 실패:", storage.lastError);
+      } finally {
+        loading = null;
+      }
+    })();
+    return loading;
+  };
+
   const ready = (async () => {
     if (!c.enabled) {
       console.log("[bidding-apps] STATS_SYNC=off — 신청 내역은 서버 메모리에만 보관합니다.");
       return;
     }
-    try {
-      const remote = await readRemote();
-      if (remote) {
-        items = remote
-          .filter((row) => row && typeof row.id === "string")
-          .slice(-LIMIT)
-          .map((row) => ({
-            ...row,
-            status: (BIDDING_STATUSES as readonly string[]).includes(row.status) ? row.status : "상담대기",
-            adminMemo: typeof row.adminMemo === "string" ? row.adminMemo : "",
-          }));
-        storage.state = "ok";
-        storage.lastSyncAt = new Date().toISOString();
-        console.log(`[bidding-apps] 저장된 자문 신청 ${items.length}건을 불러왔습니다.`);
-      }
-    } catch (err) {
-      storage.state = "error";
-      storage.lastError = (err as Error)?.message || String(err);
-      console.warn("[bidding-apps] 신청 내역 불러오기 실패:", storage.lastError);
-    }
+    await ensureLoaded();
   })();
+
+  /** 차단 목록에 같은 사업자등록번호 또는 같은 업체명이 있는지 */
+  const findBlock = (company: string, bizNo: string): BlockedCompany | undefined => {
+    const biz = bizDigits(bizNo);
+    const name = nameKey(company);
+    return blocks.find((block) => {
+      if (biz && block.bizNo && block.bizNo === biz) return true;
+      if (name && block.company && nameKey(block.company) === name) return true;
+      return false;
+    });
+  };
+
+  /** 업체를 영구 차단 목록에 올리고 신청 상태를 '90% 미납 · 차단'으로 바꾼다. */
+  const blockCompany = (row: Application, reason: string): BlockedCompany => {
+    const now = new Date().toISOString();
+    row.settleStatus = "90% 미납 · 차단";
+    row.blockedAt = now;
+    row.updatedAt = now;
+    const existing = blocks.find(
+      (block) =>
+        (row.id && block.applicationId === row.id) ||
+        (row.bizNo && block.bizNo === row.bizNo) ||
+        (nameKey(row.company) && nameKey(block.company) === nameKey(row.company)),
+    );
+    if (existing) {
+      existing.company = row.company || existing.company;
+      existing.bizNo = row.bizNo || existing.bizNo;
+      existing.reason = reason || existing.reason;
+      existing.applicationId = existing.applicationId || row.id;
+      existing.noticeName = row.noticeName || existing.noticeName;
+      return existing;
+    }
+    const block: BlockedCompany = {
+      id: crypto.randomBytes(8).toString("hex"),
+      company: row.company,
+      bizNo: row.bizNo,
+      reason,
+      blockedAt: now,
+      applicationId: row.id,
+      noticeName: row.noticeName,
+    };
+    blocks.push(block);
+    if (blocks.length > BLOCK_LIMIT) blocks = blocks.slice(-BLOCK_LIMIT);
+    return block;
+  };
 
   // ── 신청 접수 속도 제한(같은 접속 주소 기준) ─────────────────
   const recent = new Map<string, number[]>();
@@ -190,20 +375,46 @@ export function registerBiddingApplications(
       res.status(429).json({ ok: false, error: "짧은 시간에 여러 번 신청되었습니다. 잠시 뒤에 다시 시도해 주세요." });
       return;
     }
+    await ensureLoaded();
     const body = req.body || {};
     const company = clean(body.company, 80);
     const manager = clean(body.manager, 40);
     const contact = clean(body.contact, 60);
+    const bizNo = bizDigits(body.bizNo);
     if (company.length < 2 || manager.length < 2 || contact.replace(/[^0-9]/g, "").length < 7) {
       res.status(400).json({ ok: false, error: "회사명·담당자명·연락처를 정확히 적어 주세요." });
       return;
     }
+    if (bizNo.length !== 10) {
+      res
+        .status(400)
+        .json({ ok: false, error: "사업자등록번호는 숫자 10자리입니다. 예: 123-45-67890 (하이픈은 있어도 됩니다)" });
+      return;
+    }
+    // 미납으로 차단된 업체(사업자등록번호 또는 업체명 일치)는 접수 자체를 거부한다.
+    const blocked = findBlock(company, bizNo);
+    if (blocked) {
+      res.status(403).json({
+        ok: false,
+        blocked: true,
+        error: BLOCKED_MESSAGE,
+        blockedAt: blocked.blockedAt,
+      });
+      return;
+    }
+    const requestedFee = Number(body.feeTotal);
+    const parts = feeParts(
+      Number.isFinite(requestedFee) && requestedFee >= 10000 && requestedFee <= 10000000
+        ? requestedFee
+        : DEFAULT_FEE_TOTAL,
+    );
     const now = new Date().toISOString();
     const row: Application = {
       id: crypto.randomBytes(8).toString("hex"),
       createdAt: now,
       updatedAt: now,
       company,
+      bizNo,
       manager,
       contact,
       license: clean(body.license, 120),
@@ -212,26 +423,46 @@ export function registerBiddingApplications(
       memo: clean(body.memo, 600),
       status: "상담대기",
       adminMemo: "",
+      feeTotal: parts.feeTotal,
+      depositAmount: parts.depositAmount,
+      balanceAmount: parts.balanceAmount,
+      settleStatus: "참여금 안내 전",
+      depositConfirmedAt: "",
+      refundedAt: "",
+      settledAt: "",
+      blockedAt: "",
     };
     items.push(row);
     if (items.length > LIMIT) items = items.slice(-LIMIT);
     options.event?.("bidding_apply");
     await persist();
-    res.json({ ok: true, id: row.id, createdAt: now });
+    res.json({
+      ok: true,
+      id: row.id,
+      createdAt: now,
+      feeTotal: row.feeTotal,
+      depositAmount: row.depositAmount,
+      balanceAmount: row.balanceAmount,
+    });
   });
 
-  app.get("/api/admin/bidding-applications", options.requireAdmin, (_req: Request, res: Response) => {
+  app.get("/api/admin/bidding-applications", options.requireAdmin, async (_req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
+    await ensureLoaded();
     res.json({
       ok: true,
       statuses: BIDDING_STATUSES,
+      settleStatuses: SETTLE_STATUSES,
+      defaultFeeTotal: DEFAULT_FEE_TOTAL,
       items: [...items].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)),
+      blocks: [...blocks].sort((a, b) => (a.blockedAt < b.blockedAt ? 1 : -1)),
       storage,
     });
   });
 
   app.patch("/api/admin/bidding-applications/:id", options.requireAdmin, async (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
+    await ensureLoaded();
     const row = items.find((it) => it.id === req.params.id);
     if (!row) {
       res.status(404).json({ ok: false, error: "신청 내역을 찾지 못했습니다." });
@@ -242,15 +473,32 @@ export function registerBiddingApplications(
       res.status(400).json({ ok: false, error: "알 수 없는 진행 상태입니다." });
       return;
     }
+    const settleStatus = clean(req.body?.settleStatus, 30);
+    if (settleStatus && !(SETTLE_STATUSES as readonly string[]).includes(settleStatus)) {
+      res.status(400).json({ ok: false, error: "알 수 없는 정산 상태입니다." });
+      return;
+    }
     if (status) row.status = status as BiddingStatus;
     if (typeof req.body?.adminMemo === "string") row.adminMemo = clean(req.body.adminMemo, 600);
+    let block: BlockedCompany | undefined;
+    if (settleStatus === "90% 미납 · 차단") {
+      block = blockCompany(row, clean(req.body?.reason, 200) || "낙찰 후 잔금 90% 미납");
+    } else if (settleStatus) {
+      const now = new Date().toISOString();
+      row.settleStatus = settleStatus as SettleStatus;
+      row.updatedAt = now;
+      if (settleStatus === "예치금 10% 확인" && !row.depositConfirmedAt) row.depositConfirmedAt = now;
+      if (settleStatus === "미낙찰 · 환불 완료" && !row.refundedAt) row.refundedAt = now;
+      if (settleStatus === "낙찰 · 잔금 90% 완납" && !row.settledAt) row.settledAt = now;
+    }
     row.updatedAt = new Date().toISOString();
     await persist();
-    res.json({ ok: true, item: row });
+    res.json({ ok: true, item: row, block: block || null, blocks });
   });
 
   app.delete("/api/admin/bidding-applications/:id", options.requireAdmin, async (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
+    await ensureLoaded();
     const before = items.length;
     items = items.filter((it) => it.id !== req.params.id);
     if (items.length === before) {
@@ -259,6 +507,74 @@ export function registerBiddingApplications(
     }
     await persist();
     res.json({ ok: true });
+  });
+
+  // ── 미납 차단 목록 ───────────────────────────────────────────
+  app.get("/api/admin/bidding-blocks", options.requireAdmin, async (_req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    await ensureLoaded();
+    res.json({ ok: true, blocks: [...blocks].sort((a, b) => (a.blockedAt < b.blockedAt ? 1 : -1)), storage });
+  });
+
+  /** 관리자가 직접 차단 등록(사이트 밖에서 확인된 미납 업체 등) */
+  app.post("/api/admin/bidding-blocks", options.requireAdmin, async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    await ensureLoaded();
+    const company = clean(req.body?.company, 80);
+    const bizNo = bizDigits(req.body?.bizNo);
+    const reason = clean(req.body?.reason, 200) || "미납 이력";
+    if (company.length < 2 && bizNo.length !== 10) {
+      res.status(400).json({ ok: false, error: "업체명 또는 사업자등록번호(10자리) 중 하나는 정확히 적어 주세요." });
+      return;
+    }
+    const now = new Date().toISOString();
+    const existing = findBlock(company, bizNo);
+    if (existing) {
+      if (company) existing.company = company;
+      if (bizNo) existing.bizNo = bizNo;
+      existing.reason = reason;
+      await persist();
+      res.json({ ok: true, block: existing, blocks });
+      return;
+    }
+    const block: BlockedCompany = {
+      id: crypto.randomBytes(8).toString("hex"),
+      company,
+      bizNo,
+      reason,
+      blockedAt: now,
+      applicationId: "",
+      noticeName: "",
+    };
+    blocks.push(block);
+    if (blocks.length > BLOCK_LIMIT) blocks = blocks.slice(-BLOCK_LIMIT);
+    await persist();
+    res.json({ ok: true, block, blocks });
+  });
+
+  app.delete("/api/admin/bidding-blocks/:id", options.requireAdmin, async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    await ensureLoaded();
+    const block = blocks.find((b) => b.id === req.params.id);
+    if (!block) {
+      res.status(404).json({ ok: false, error: "차단 내역을 찾지 못했습니다." });
+      return;
+    }
+    blocks = blocks.filter((b) => b.id !== block.id);
+    // 차단 해제한 신청은 '예치금 10% 확인' 상태로 되돌려 관리자가 다시 판단하게 한다.
+    const linked = items.find(
+      (it) =>
+        (block.applicationId && it.id === block.applicationId) ||
+        (block.bizNo && it.bizNo === block.bizNo) ||
+        (nameKey(block.company) && nameKey(it.company) === nameKey(block.company)),
+    );
+    if (linked && linked.settleStatus === "90% 미납 · 차단") {
+      linked.settleStatus = "예치금 10% 확인";
+      linked.blockedAt = "";
+      linked.updatedAt = new Date().toISOString();
+    }
+    await persist();
+    res.json({ ok: true, blocks, item: linked || null });
   });
 
   return { ready };

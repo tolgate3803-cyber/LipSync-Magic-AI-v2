@@ -5,6 +5,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Building2,
   Check,
   CheckCircle2,
@@ -19,8 +20,10 @@ import {
   Loader2,
   RefreshCw,
   ScanLine,
+  ShieldCheck,
   Sparkles,
   Trash2,
+  Wallet,
   X,
   Zap,
 } from 'lucide-react';
@@ -56,6 +59,19 @@ interface BidNotice {
 
 /** 공공데이터포털 인증키는 이 브라우저(localStorage)에만 저장한다. */
 const DATA_KEY_STORAGE = 'sb_data_go_kr_service_key';
+
+/** 기본 참여 약정금(원) — 예치금 10% + 잔금 90% */
+const BID_FEE_TOTAL = 100000;
+const BID_FEE_DEPOSIT = Math.round(BID_FEE_TOTAL * 0.1);
+const BID_FEE_BALANCE = BID_FEE_TOTAL - BID_FEE_DEPOSIT;
+
+/** 사업자등록번호를 123-45-67890 모양으로 보여 준다(저장은 숫자만). */
+const formatBizNo = (value: string) => {
+  const digits = value.replace(/[^0-9]/g, '').slice(0, 10);
+  if (digits.length <= 3) return digits;
+  if (digits.length <= 5) return `${digits.slice(0, 3)}-${digits.slice(3)}`;
+  return `${digits.slice(0, 3)}-${digits.slice(3, 5)}-${digits.slice(5)}`;
+};
 
 /**
  * 조달청_나라장터 입찰공고정보서비스 (2026-11 기준 운영 오퍼레이션)
@@ -324,13 +340,16 @@ export default function BiddingToolsSection({
   const [applyNotice, setApplyNotice] = useState<{ name: string; no: string } | null>(null);
   const [applyForm, setApplyForm] = useState({
     company: '',
+    bizNo: '',
     manager: '',
     contact: '',
     license: '',
     memo: '',
   });
+  const [applyAgreed, setApplyAgreed] = useState<boolean>(false);
   const [applyBusy, setApplyBusy] = useState<boolean>(false);
   const [applyError, setApplyError] = useState<string>('');
+  const [applyBlocked, setApplyBlocked] = useState<boolean>(false);
   const [applyDoneId, setApplyDoneId] = useState<string>('');
   /** 서버(환경변수)에 인증키가 연결돼 있으면 방문자는 키를 넣지 않아도 조회된다. */
   const [serverKeyReady, setServerKeyReady] = useState<boolean>(false);
@@ -497,13 +516,29 @@ export default function BiddingToolsSection({
   const openApply = (notice?: BidNotice) => {
     setApplyNotice(notice ? { name: notice.name, no: `${notice.no}${notice.ord ? `-${notice.ord}` : ''}` } : null);
     setApplyError('');
+    setApplyBlocked(false);
+    setApplyAgreed(false);
     setApplyDoneId('');
     setApplyOpen(true);
   };
 
+  const applyBizDigits = applyForm.bizNo.replace(/[^0-9]/g, '');
+  const applyReady =
+    applyForm.company.trim().length >= 2 &&
+    applyBizDigits.length === 10 &&
+    applyForm.manager.trim().length >= 2 &&
+    applyForm.contact.replace(/[^0-9]/g, '').length >= 7 &&
+    applyAgreed;
+
   const submitApply = async () => {
     if (applyBusy) return;
     setApplyError('');
+    if (!applyReady) {
+      setApplyError(
+        '회사명·사업자등록번호(10자리)·담당자명·연락처를 적고, 참여금·미납 시 이용 제한 안내에 동의해 주세요.',
+      );
+      return;
+    }
     setApplyBusy(true);
     try {
       const response = await fetch('/api/bidding/apply', {
@@ -512,17 +547,27 @@ export default function BiddingToolsSection({
         signal: AbortSignal.timeout(20000),
         body: JSON.stringify({
           ...applyForm,
+          bizNo: applyBizDigits,
+          feeTotal: BID_FEE_TOTAL,
           noticeName: applyNotice?.name || '',
           noticeNo: applyNotice?.no || '',
         }),
       });
-      const data = (await response.json().catch(() => ({}))) as { ok?: boolean; id?: string; error?: string };
+      const data = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        id?: string;
+        error?: string;
+        blocked?: boolean;
+      };
       if (!response.ok || !data?.ok) {
+        setApplyBlocked(Boolean(data?.blocked));
         setApplyError(data?.error || '신청을 접수하지 못했습니다. 잠시 후 다시 시도해 주세요.');
         return;
       }
+      setApplyBlocked(false);
       setApplyDoneId(data.id || '접수');
-      setApplyForm({ company: '', manager: '', contact: '', license: '', memo: '' });
+      setApplyForm({ company: '', bizNo: '', manager: '', contact: '', license: '', memo: '' });
+      setApplyAgreed(false);
     } catch {
       setApplyError('서버에 연결하지 못했습니다. 네트워크 상태를 확인해 주세요.');
     } finally {
@@ -1180,6 +1225,18 @@ export default function BiddingToolsSection({
             일정을 꼭 확인하세요.
           </p>
         </div>
+        <button
+          type="button"
+          onClick={() => openApply()}
+          className="mt-2.5 inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#5F574F] px-3 py-2.5 text-xs font-extrabold text-[#FAF8F5] hover:bg-[#4A433C] sm:w-auto"
+        >
+          <Wallet size={14} />
+          참여금 안내 · 입찰 자문 신청 (공고 없이도 가능)
+        </button>
+        <p className="mt-1.5 text-[10px] font-medium leading-relaxed text-[#44403C]">
+          기본 약정금 {won(BID_FEE_TOTAL)}원 기준 · 예치금 10% {won(BID_FEE_DEPOSIT)}원 · 낙찰 시 잔금 90%{' '}
+          {won(BID_FEE_BALANCE)}원
+        </p>
       </div>
 
       {/* ================= 5. 입찰 분석·자문 신청 창 ================= */}
@@ -1223,6 +1280,10 @@ export default function BiddingToolsSection({
                   <br />
                   확인 후 적어 주신 연락처로 연락드리겠습니다. 감사합니다.
                 </p>
+                <p className="mt-2 rounded-xl border border-[#059669]/30 bg-white/70 px-2.5 py-2 text-[10.5px] font-medium leading-relaxed text-[#064E3B]">
+                  참여 약정금 {won(BID_FEE_TOTAL)}원 · 예치금 10% {won(BID_FEE_DEPOSIT)}원 / 잔금 90%{' '}
+                  {won(BID_FEE_BALANCE)}원. 담당자가 연락해 예치금 입금 방법과 절차를 안내드립니다.
+                </p>
                 <button
                   type="button"
                   onClick={() => setApplyOpen(false)}
@@ -1250,9 +1311,94 @@ export default function BiddingToolsSection({
                   </p>
                 )}
 
+                {/* 참여금 구조 안내 */}
+                <div className="rounded-2xl border border-[#D8CFC0] bg-[#EFE9DC] p-3.5">
+                  <div className="flex items-center gap-1.5">
+                    <Wallet size={14} className="text-[#064E3B]" />
+                    <p className="text-[11.5px] font-extrabold text-[#1C1917]">입찰 참여금(예치금 10% · 잔금 90%)</p>
+                  </div>
+                  <p className="mt-1 text-[10px] font-medium text-[#44403C]">
+                    기본 참여 약정금 <strong className="text-[#1C1917]">{won(BID_FEE_TOTAL)}원</strong> 기준 예시입니다.
+                  </p>
+                  <ul className="mt-2 flex flex-col gap-1.5 text-[10.5px] font-medium leading-relaxed text-[#302B26]">
+                    <li>
+                      <strong className="text-[#064E3B]">① 입찰 시작 전</strong> — 예치금 10%{' '}
+                      <strong className="text-[#064E3B]">{won(BID_FEE_DEPOSIT)}원</strong> 보관금 예치
+                    </li>
+                    <li>
+                      <strong className="text-[#064E3B]">② 미낙찰(입찰 실패) 시</strong> — 보관금 10%{' '}
+                      <strong className="text-[#064E3B]">원클릭 환불 신청·반환 처리</strong>
+                    </li>
+                    <li>
+                      <strong className="text-[#064E3B]">③ 낙찰(당첨) 시</strong> — 잔금 90%{' '}
+                      <strong className="text-[#064E3B]">{won(BID_FEE_BALANCE)}원</strong> 입금 완료 후 입찰 참여·자문 권리 확정
+                    </li>
+                  </ul>
+                  <p className="mt-2 rounded-lg border border-[#D8CFC0] bg-[#FAF8F5] px-2 py-1.5 text-[9.5px] font-medium leading-relaxed text-[#5B554C]">
+                    ※ 이 사이트는 자동 결제·자동 이체·자동 환불을 하지 않습니다. 접수 후 담당자가 입금 방법을
+                    안내하고, 예치·환불·완납·미납 차단은 관리자 화면에서 확인해 기록합니다.
+                  </p>
+                </div>
+
+                {/* 미납 경고 + 필수 동의 */}
+                <div className="rounded-2xl border border-[#BE123C]/40 bg-[#FECDD3]/40 p-3.5">
+                  <div className="flex items-start gap-1.5">
+                    <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[#9F1239]" />
+                    <div className="min-w-0">
+                      <p className="text-[11.5px] font-extrabold text-[#9F1239]">⚠️ 미납 시 이용 제한 안내</p>
+                      <p className="mt-1 text-[10.5px] font-medium leading-relaxed text-[#9F1239]">
+                        낙찰 후 나머지 90%({won(BID_FEE_BALANCE)}원)를 입금하지 않을 경우, 본 사이트의 해당 입찰
+                        진행이 취소(제한)되며 <strong>해당 업체명 및 사업자등록번호는 향후 본 사이트의 모든 입찰 참여
+                        권한이 영구 제한</strong>됩니다.
+                      </p>
+                    </div>
+                  </div>
+                  <label className="mt-2 flex min-h-[38px] cursor-pointer items-start gap-2 rounded-xl border border-[#BE123C]/30 bg-white px-2.5 py-2">
+                    <input
+                      type="checkbox"
+                      checked={applyAgreed}
+                      onChange={(e) => {
+                        setApplyAgreed(e.target.checked);
+                        setApplyError('');
+                      }}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[#BE123C]"
+                    />
+                    <span className="text-[10.5px] font-bold leading-relaxed text-[#9F1239]">
+                      위 참여금 구조와 미납 시 이용 제한 안내를 확인했고, 이에 동의합니다. (필수)
+                    </span>
+                  </label>
+                </div>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-[10.5px] font-bold text-[#302B26]">업체명 *</span>
+                  <input
+                    type="text"
+                    value={applyForm.company}
+                    onChange={(e) => setApplyForm((prev) => ({ ...prev, company: e.target.value }))}
+                    placeholder="예: ○○종합건설"
+                    className="w-full rounded-xl border border-[#D8CFC0] bg-white px-3 py-2.5 text-sm font-semibold outline-none focus:ring-2 focus:ring-[#059669]/40"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-[10.5px] font-bold text-[#302B26]">사업자등록번호 * (숫자 10자리)</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={applyForm.bizNo}
+                    onChange={(e) =>
+                      setApplyForm((prev) => ({ ...prev, bizNo: formatBizNo(e.target.value) }))
+                    }
+                    placeholder="예: 123-45-67890"
+                    className="w-full rounded-xl border border-[#D8CFC0] bg-white px-3 py-2.5 text-sm font-semibold tabular-nums outline-none focus:ring-2 focus:ring-[#059669]/40"
+                  />
+                  <span className="text-[9.5px] font-medium text-[#8A8378]">
+                    하이픈 없이 숫자 10자리만 적으셔도 됩니다. 미납 이력 확인과 입찰 참여 제한 판단에만 씁니다.
+                  </span>
+                </label>
+
                 {(
                   [
-                    { key: 'company' as const, label: '회사명 *', placeholder: '예: ○○종합건설' },
                     { key: 'manager' as const, label: '담당자명 *', placeholder: '예: 홍길동' },
                     { key: 'contact' as const, label: '연락처 *', placeholder: '예: 010-1234-5678' },
                     { key: 'license' as const, label: '보유 면허·업종', placeholder: '예: 건축공사업, 실내건축공사업' },
@@ -1284,23 +1430,36 @@ export default function BiddingToolsSection({
                 </label>
 
                 {applyError && (
-                  <p className="rounded-xl border border-[#BE123C]/40 bg-[#FECDD3]/50 px-3 py-2 text-[11px] font-semibold text-[#9F1239]">
-                    {applyError}
-                  </p>
+                  <div
+                    className={
+                      applyBlocked
+                        ? 'rounded-xl border border-[#BE123C] bg-[#FECDD3]/70 px-3 py-2.5'
+                        : 'rounded-xl border border-[#BE123C]/40 bg-[#FECDD3]/50 px-3 py-2'
+                    }
+                  >
+                    {applyBlocked && (
+                      <p className="flex items-center gap-1 text-[11px] font-extrabold text-[#9F1239]">
+                        <ShieldCheck size={13} /> 입찰 참여 제한 업체
+                      </p>
+                    )}
+                    <p className="mt-0.5 text-[11px] font-semibold leading-relaxed text-[#9F1239]">
+                      {applyError}
+                    </p>
+                  </div>
                 )}
 
                 <button
                   type="button"
                   onClick={() => void submitApply()}
-                  disabled={applyBusy}
-                  className="mt-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#059669] px-4 py-2.5 text-sm font-extrabold text-white disabled:cursor-wait disabled:opacity-60"
+                  disabled={applyBusy || !applyReady}
+                  className="mt-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#059669] px-4 py-2.5 text-sm font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {applyBusy ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
                   {applyBusy ? '접수 중…' : '신청 접수하기'}
                 </button>
                 <p className="text-[9.5px] font-medium leading-relaxed text-[#8A8378]">
-                  적어 주신 회사명·담당자명·연락처는 상담 진행과 연락 목적으로만 사용하며, 사장님만 볼 수
-                  있습니다.
+                  적어 주신 업체명·사업자등록번호·담당자명·연락처는 상담 진행과 참여금 정산 확인 목적으로만
+                  사용하며, 사장님만 볼 수 있습니다.
                 </p>
               </div>
             )}

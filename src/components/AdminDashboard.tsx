@@ -21,6 +21,7 @@ type BiddingApplication = {
   createdAt: string;
   updatedAt: string;
   company: string;
+  bizNo: string;
   manager: string;
   contact: string;
   license: string;
@@ -29,7 +30,58 @@ type BiddingApplication = {
   memo: string;
   status: string;
   adminMemo: string;
+  feeTotal: number;
+  depositAmount: number;
+  balanceAmount: number;
+  settleStatus: string;
+  depositConfirmedAt: string;
+  refundedAt: string;
+  settledAt: string;
+  blockedAt: string;
 };
+
+type BlockedCompany = {
+  id: string;
+  company: string;
+  bizNo: string;
+  reason: string;
+  blockedAt: string;
+  applicationId: string;
+  noticeName: string;
+};
+
+const won = (value: number | undefined) =>
+  typeof value === "number" ? value.toLocaleString("ko-KR") : "-";
+
+/** 사업자등록번호를 123-45-67890 모양으로 */
+const showBizNo = (value: string) => {
+  const digits = String(value || "").replace(/[^0-9]/g, "");
+  if (digits.length !== 10) return value || "-";
+  return `${digits.slice(0, 3)}-${digits.slice(3, 5)}-${digits.slice(5)}`;
+};
+
+const settleTone = (status: string) => {
+  switch (status) {
+    case "예치금 10% 확인":
+      return "border-[#059669]/40 bg-[#D1FAE5] text-[#064E3B]";
+    case "미낙찰 · 환불 완료":
+      return "border-[#2563EB]/30 bg-[#DBEAFE] text-[#1E3A8A]";
+    case "낙찰 · 잔금 90% 완납":
+      return "border-[#7C3AED]/30 bg-[#EDE9FE] text-[#4C1D95]";
+    case "90% 미납 · 차단":
+      return "border-[#BE123C]/40 bg-[#FECDD3] text-[#9F1239]";
+    default:
+      return "border-[#D8CFC0] bg-[#F3EEE3] text-[#5B554C]";
+  }
+};
+
+/** 입찰 참여금 정산 원클릭 버튼 */
+const SETTLE_ACTIONS: Array<{ label: string; value: string; danger?: boolean }> = [
+  { label: "예치금 10% 확인", value: "예치금 10% 확인" },
+  { label: "미낙찰 · 환불 완료", value: "미낙찰 · 환불 완료" },
+  { label: "낙찰 · 잔금 90% 완납", value: "낙찰 · 잔금 90% 완납" },
+  { label: "90% 미납 · 업체 차단", value: "90% 미납 · 차단", danger: true },
+];
 type Stats = {
   ok: boolean;
   site: string;
@@ -72,9 +124,12 @@ export default function AdminDashboard({
   const [loadedAt, setLoadedAt] = useState("");
   const [apps, setApps] = useState<BiddingApplication[]>([]);
   const [appStatuses, setAppStatuses] = useState<string[]>([]);
+  const [blocks, setBlocks] = useState<BlockedCompany[]>([]);
   const [appsError, setAppsError] = useState("");
   const [appsBusyId, setAppsBusyId] = useState("");
   const [memoDrafts, setMemoDrafts] = useState<Record<string, string>>({});
+  const [blockDraft, setBlockDraft] = useState({ company: "", bizNo: "", reason: "" });
+  const [blockBusy, setBlockBusy] = useState("");
 
   const loadApps = useCallback(async () => {
     try {
@@ -91,10 +146,12 @@ export default function AdminDashboard({
         ok?: boolean;
         items?: BiddingApplication[];
         statuses?: string[];
+        blocks?: BlockedCompany[];
       };
       if (data?.ok) {
         setApps(Array.isArray(data.items) ? data.items : []);
         setAppStatuses(Array.isArray(data.statuses) ? data.statuses : []);
+        setBlocks(Array.isArray(data.blocks) ? data.blocks : []);
         setAppsError("");
       }
     } catch {
@@ -183,7 +240,10 @@ export default function AdminDashboard({
     setPhase("login");
   };
 
-  const patchApp = async (app: BiddingApplication, patch: { status?: string; adminMemo?: string }) => {
+  const patchApp = async (
+    app: BiddingApplication,
+    patch: { status?: string; adminMemo?: string; settleStatus?: string; reason?: string },
+  ) => {
     if (appsBusyId) return;
     setAppsBusyId(app.id);
     setAppsError("");
@@ -195,17 +255,112 @@ export default function AdminDashboard({
         signal: AbortSignal.timeout(15000),
         body: JSON.stringify(patch),
       });
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; item?: BiddingApplication; error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        item?: BiddingApplication;
+        blocks?: BlockedCompany[];
+        error?: string;
+      };
       if (!res.ok || !data?.ok || !data.item) {
         setAppsError(data?.error || "저장하지 못했습니다.");
         return;
       }
       const saved = data.item;
       setApps((prev) => prev.map((row) => (row.id === saved.id ? saved : row)));
+      if (Array.isArray(data.blocks)) setBlocks(data.blocks);
     } catch {
       setAppsError("서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.");
     } finally {
       setAppsBusyId("");
+    }
+  };
+
+  /** 원클릭 정산 상태 변경(미납 차단은 한 번 더 확인) */
+  const settleApp = async (app: BiddingApplication, value: string) => {
+    if (appsBusyId) return;
+    if (value === "90% 미납 · 차단") {
+      const ok = window.confirm(
+        `${app.company} (${showBizNo(app.bizNo)})을(를) '잔금 90% 미납'으로 차단할까요?\n이 업체명·사업자등록번호로는 앞으로 이 사이트의 입찰 참여 신청이 거부됩니다.`,
+      );
+      if (!ok) return;
+      await patchApp(app, {
+        settleStatus: value,
+        reason: `낙찰 후 잔금 90%(${won(app.balanceAmount)}원) 미납`,
+      });
+      return;
+    }
+    await patchApp(app, { settleStatus: value });
+  };
+
+  const addBlockManually = async () => {
+    if (blockBusy) return;
+    const company = blockDraft.company.trim();
+    const bizNo = blockDraft.bizNo.replace(/[^0-9]/g, "");
+    if (company.length < 2 && bizNo.length !== 10) {
+      setAppsError("직접 차단하려면 업체명 또는 사업자등록번호(10자리) 중 하나를 정확히 적어 주세요.");
+      return;
+    }
+    setBlockBusy("new");
+    setAppsError("");
+    try {
+      const res = await fetch("/api/admin/bidding-blocks", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(15000),
+        body: JSON.stringify({ company, bizNo, reason: blockDraft.reason.trim() }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        blocks?: BlockedCompany[];
+        error?: string;
+      };
+      if (!res.ok || !data?.ok) {
+        setAppsError(data?.error || "차단 등록에 실패했습니다.");
+        return;
+      }
+      if (Array.isArray(data.blocks)) setBlocks(data.blocks);
+      setBlockDraft({ company: "", bizNo: "", reason: "" });
+    } catch {
+      setAppsError("서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+    } finally {
+      setBlockBusy("");
+    }
+  };
+
+  const unblock = async (block: BlockedCompany) => {
+    if (blockBusy) return;
+    const ok = window.confirm(
+      `${block.company || showBizNo(block.bizNo)}의 차단을 해제할까요?\n해제하면 이 업체는 다시 입찰 참여를 신청할 수 있습니다.`,
+    );
+    if (!ok) return;
+    setBlockBusy(block.id);
+    setAppsError("");
+    try {
+      const res = await fetch(`/api/admin/bidding-blocks/${encodeURIComponent(block.id)}`, {
+        method: "DELETE",
+        credentials: "same-origin",
+        signal: AbortSignal.timeout(15000),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        blocks?: BlockedCompany[];
+        item?: BiddingApplication | null;
+        error?: string;
+      };
+      if (!res.ok || !data?.ok) {
+        setAppsError(data?.error || "차단 해제에 실패했습니다.");
+        return;
+      }
+      if (Array.isArray(data.blocks)) setBlocks(data.blocks);
+      if (data.item) {
+        const saved = data.item;
+        setApps((prev) => prev.map((row) => (row.id === saved.id ? saved : row)));
+      }
+    } catch {
+      setAppsError("서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+    } finally {
+      setBlockBusy("");
     }
   };
 
@@ -498,7 +653,12 @@ export default function AdminDashboard({
                           <p className="text-[12px] text-[#8A8378]">
                             {new Date(app.createdAt).toLocaleString("ko-KR", { hour12: false })}
                           </p>
-                          <label className="mt-1 inline-flex items-center gap-1 text-[12px] font-bold text-[#6B6459]">
+                          <span
+                            className={`mt-1 inline-block rounded-md border px-2 py-0.5 text-[11.5px] font-extrabold ${settleTone(app.settleStatus)}`}
+                          >
+                            {app.settleStatus}
+                          </span>
+                          <label className="mt-1 flex items-center justify-end gap-1 text-[12px] font-bold text-[#6B6459]">
                             상태
                             <select
                               value={app.status}
@@ -518,10 +678,19 @@ export default function AdminDashboard({
 
                       <div className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 text-[12.5px] text-[#3F3A33] sm:grid-cols-2">
                         <p>
-                          <span className="font-bold text-[#6B6459]">면호·업종</span> {app.license || "-"}
+                          <span className="font-bold text-[#6B6459]">사업자등록번호</span>{" "}
+                          <span className="tabular-nums">{showBizNo(app.bizNo)}</span>
+                        </p>
+                        <p>
+                          <span className="font-bold text-[#6B6459]">면허·업종</span> {app.license || "-"}
                         </p>
                         <p>
                           <span className="font-bold text-[#6B6459]">공고번호</span> {app.noticeNo || "-"}
+                        </p>
+                        <p>
+                          <span className="font-bold text-[#6B6459]">참여금</span> 약정 {won(app.feeTotal)}원 · 예치금 10%{" "}
+                          <strong>{won(app.depositAmount)}원</strong> / 잔금 90%{" "}
+                          <strong>{won(app.balanceAmount)}원</strong>
                         </p>
                         <p className="sm:col-span-2">
                           <span className="font-bold text-[#6B6459]">공고명</span> {app.noticeName || "-"}
@@ -531,6 +700,43 @@ export default function AdminDashboard({
                             <span className="font-bold text-[#6B6459]">신청 메모</span> {app.memo}
                           </p>
                         ) : null}
+                      </div>
+
+                      <div className="mt-3 rounded-xl border border-[#EFE8DA] bg-[#FBF8F1] p-2.5">
+                        <p className="text-[11.5px] font-bold text-[#6B6459]">참여금 정산 · 원클릭 기록</p>
+                        <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                          {SETTLE_ACTIONS.map((action) => {
+                            const active = app.settleStatus === action.value;
+                            return (
+                              <button
+                                key={action.value}
+                                type="button"
+                                onClick={() => void settleApp(app, action.value)}
+                                disabled={appsBusyId === app.id}
+                                className={`min-h-[40px] rounded-lg border px-2 py-1.5 text-[11.5px] font-bold leading-tight transition-colors disabled:opacity-50 ${
+                                  action.danger
+                                    ? active
+                                      ? "border-[#9F1239] bg-[#9F1239] text-white"
+                                      : "border-[#BE123C]/40 bg-white text-[#9F1239] hover:bg-[#FECDD3]"
+                                    : active
+                                      ? "border-[#059669] bg-[#059669] text-white"
+                                      : "border-[#D8CFC0] bg-white text-[#3F3A33] hover:border-[#059669]"
+                                }`}
+                              >
+                                {action.danger ? `🚨 ${action.label}` : action.label}
+                                {active ? " ✓" : ""}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <p className="mt-1.5 text-[10.5px] leading-relaxed text-[#8A8378]">
+                          단추를 누르면 정산 상태만 기록됩니다. 실제 입금·환불을 확인한 뒤 누르세요.
+                          {" "}
+                          {app.depositConfirmedAt ? `· 예치금 확인 ${new Date(app.depositConfirmedAt).toLocaleDateString("ko-KR")}` : ""}
+                          {app.refundedAt ? ` · 환불 ${new Date(app.refundedAt).toLocaleDateString("ko-KR")}` : ""}
+                          {app.settledAt ? ` · 완납 ${new Date(app.settledAt).toLocaleDateString("ko-KR")}` : ""}
+                          {app.blockedAt ? ` · 차단 ${new Date(app.blockedAt).toLocaleDateString("ko-KR")}` : ""}
+                        </p>
                       </div>
 
                       <div className="mt-3 flex flex-col gap-2 sm:flex-row">
@@ -565,6 +771,108 @@ export default function AdminDashboard({
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+            </section>
+
+            <section className="mt-8">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-extrabold tracking-tight">
+                  🚫 미납 차단 업체 목록{" "}
+                  <span className="text-[13px] font-bold text-[#8A8378]">({blocks.length}곳)</span>
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => void loadApps()}
+                  className="rounded-xl border border-[#D8CFC0] bg-white px-3 py-2 text-[13px] font-bold text-[#3F3A33]"
+                >
+                  차단 목록 새로고침
+                </button>
+              </div>
+              <p className="mt-1 text-[12.5px] leading-relaxed text-[#8A8378]">
+                잔금 90%를 내지 않은 업체가 영구 등록되는 곳입니다. 여기에 있는 업체명·사업자등록번호로는
+                새 입찰 자문 신청이 서버에서 거부(403)됩니다. 차단 해제하면 다시 신청할 수 있습니다.
+              </p>
+
+              <div className="mt-3 rounded-2xl border border-[#E0D6C4] bg-white p-4">
+                <p className="text-[12.5px] font-bold text-[#3F3A33]">직접 차단 등록 (선택)</p>
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[1fr_160px_1fr_auto]">
+                  <input
+                    type="text"
+                    value={blockDraft.company}
+                    onChange={(e) => setBlockDraft((prev) => ({ ...prev, company: e.target.value }))}
+                    placeholder="업체명"
+                    className="rounded-xl border border-[#D8CFC0] bg-[#FBFAF7] px-3 py-2 text-[13px] outline-none focus:border-[#059669]"
+                  />
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={blockDraft.bizNo}
+                    onChange={(e) => setBlockDraft((prev) => ({ ...prev, bizNo: e.target.value }))}
+                    placeholder="사업자번호 10자리"
+                    className="rounded-xl border border-[#D8CFC0] bg-[#FBFAF7] px-3 py-2 text-[13px] tabular-nums outline-none focus:border-[#059669]"
+                  />
+                  <input
+                    type="text"
+                    value={blockDraft.reason}
+                    onChange={(e) => setBlockDraft((prev) => ({ ...prev, reason: e.target.value }))}
+                    placeholder="사유 (예: 잔금 90% 미납)"
+                    className="rounded-xl border border-[#D8CFC0] bg-[#FBFAF7] px-3 py-2 text-[13px] outline-none focus:border-[#059669]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void addBlockManually()}
+                    disabled={blockBusy === "new"}
+                    className="min-h-[40px] rounded-xl border border-[#BE123C]/40 bg-white px-3 py-2 text-[12.5px] font-bold text-[#9F1239] disabled:opacity-50"
+                  >
+                    차단 등록
+                  </button>
+                </div>
+              </div>
+
+              {blocks.length === 0 ? (
+                <p className="mt-3 rounded-2xl border border-dashed border-[#D8CFC0] bg-white px-4 py-6 text-center text-sm text-[#8A8378]">
+                  차단된 업체가 없습니다.
+                </p>
+              ) : (
+                <div className="mt-3 overflow-x-auto rounded-2xl border border-[#E0D6C4] bg-white">
+                  <table className="w-full min-w-[620px] border-collapse text-left">
+                    <thead>
+                      <tr className="bg-[#F3EEE3] text-[13px] font-bold text-[#5B554C]">
+                        <th className="px-4 py-3">업체명</th>
+                        <th className="px-4 py-3">사업자등록번호</th>
+                        <th className="px-4 py-3">사유</th>
+                        <th className="px-4 py-3">차단일</th>
+                        <th className="px-4 py-3 text-right">관리</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {blocks.map((block) => (
+                        <tr key={block.id} className="text-[13.5px] text-[#3F3A33]">
+                          <td className="border-t border-[#EFE8DA] px-4 py-3 font-bold">
+                            {block.company || "-"}
+                          </td>
+                          <td className="border-t border-[#EFE8DA] px-4 py-3 tabular-nums">
+                            {showBizNo(block.bizNo)}
+                          </td>
+                          <td className="border-t border-[#EFE8DA] px-4 py-3">{block.reason || "-"}</td>
+                          <td className="border-t border-[#EFE8DA] px-4 py-3 text-[12.5px] text-[#6B6459]">
+                            {new Date(block.blockedAt).toLocaleDateString("ko-KR")}
+                          </td>
+                          <td className="border-t border-[#EFE8DA] px-4 py-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => void unblock(block)}
+                              disabled={blockBusy === block.id}
+                              className="rounded-lg border border-[#D8CFC0] bg-[#FBFAF7] px-3 py-1.5 text-[12.5px] font-bold text-[#064E3B] disabled:opacity-50"
+                            >
+                              차단 해제
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               )}
             </section>
