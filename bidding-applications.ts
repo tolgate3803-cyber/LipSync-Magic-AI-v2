@@ -1100,7 +1100,11 @@ export function registerBiddingApplications(
       const from = startYmd > todayYmd ? todayYmd : startYmd;
       const to = endYmd > todayYmd ? todayYmd : endYmd;
       if (!from || !to || from > to) return;
-      if (windows.some((w) => w.from === from && w.to === to)) return;
+      // 이미 넣은 창이 이 범위를 통째로 덮으면 같은 페이지를 두 번 훑지 않는다.
+      if (windows.some((w) => w.from <= from && to <= w.to)) return;
+      for (let i = windows.length - 1; i >= 0; i -= 1) {
+        if (from <= windows[i].from && windows[i].to <= to) windows.splice(i, 1);
+      }
       windows.push({ from, to, label });
     };
     // 개찰일이 최근 7일 안이면 최근 창을 먼저, 오래됐으면 개찰일 기준 창을 먼저 본다.
@@ -1119,9 +1123,9 @@ export function registerBiddingApplications(
       pushWindow(ymdShift(notice.opengYmd, 7), ymdShift(notice.opengYmd, 13), `개찰일+7~+13일`);
       pushWindow(ymdShift(todayYmd, -6), todayYmd, "최근 7일");
     } else {
-      // 개찰 직후 결과가 등록되는 경우가 가장 많아 최근 7일을 먼저 본다.
+      // 개찰일이 최근 7일 안이면 그 안에서 결과가 등록되므로 최근 창 하나로 충분하다.
       pushWindow(ymdShift(todayYmd, -6), todayYmd, "최근 7일");
-      if (notice.opengYmd) {
+      if (notice.opengYmd && (daysSinceOpen === null || daysSinceOpen >= 7)) {
         pushWindow(notice.opengYmd, ymdShift(notice.opengYmd, 6), `개찰일(${notice.opengYmd})~+6일`);
         pushWindow(ymdShift(notice.opengYmd, 7), ymdShift(notice.opengYmd, 13), `개찰일+7~+13일`);
       }
