@@ -465,9 +465,10 @@ export default function BiddingToolsSection({
   }, []);
 
   // 서버에 인증키가 준비돼 있는지 확인한다(키 값은 내려오지 않는다).
+  // 무료 서버가 잠들었다 깨는 동안 첫 요청이 실패할 수 있어 한 번 더 확인한다.
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    const check = async (attempt: number): Promise<void> => {
       try {
         const response = await fetch(`${G2B_PROXY_PATH}/status`, {
           headers: { Accept: 'application/json' },
@@ -475,13 +476,19 @@ export default function BiddingToolsSection({
         if (response.ok) {
           const data = (await response.json()) as { serverKey?: boolean };
           if (!cancelled) setServerKeyReady(Boolean(data?.serverKey));
+          return;
         }
       } catch {
-        /* 확인 실패 시 방문자 키 입력 방식만 사용한다. */
-      } finally {
-        if (!cancelled) setKeyChecked(true);
+        /* 아래에서 한 번 더 시도한다. */
       }
-    })();
+      if (cancelled || attempt >= 2) return;
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      if (!cancelled) await check(attempt + 1);
+    };
+    void check(0).finally(() => {
+      /* 확인 실패 시에는 방문자 키 입력 방식만 사용한다. */
+      if (!cancelled) setKeyChecked(true);
+    });
     return () => {
       cancelled = true;
     };
