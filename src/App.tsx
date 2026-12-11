@@ -3019,7 +3019,7 @@ export default function App() {
                     <span className="text-lg shrink-0">🏛️</span>
                     <span className="flex flex-col text-left min-w-0">
                       <span className="text-xs sm:text-[13px] font-extrabold leading-snug">실시간 나라장터 건축 입찰공고 바로 보기</span>
-                      <span className="text-[10px] font-semibold text-[#D1FAE5] leading-snug">최근 6일 공고 · 투찰가 계산기</span>
+                      <span className="text-[10px] font-semibold text-[#D1FAE5] leading-snug">최근 7일 공고 · 투찰가 계산기</span>
                     </span>
                     <ChevronRight size={16} className="ml-auto shrink-0" />
                   </button>
