@@ -5,6 +5,13 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BID_FEE_DEFAULT,
+  BID_FEE_MAX,
+  BID_FEE_MIN,
+  BID_FEE_RULE_TEXT,
+  resolveBidFee,
+} from '@/bid-fee';
+import {
   AlertTriangle,
   Building2,
   Check,
@@ -61,10 +68,10 @@ interface BidNotice {
 /** 공공데이터포털 인증키는 이 브라우저(localStorage)에만 저장한다. */
 const DATA_KEY_STORAGE = 'sb_data_go_kr_service_key';
 
-/** 기본 참여 약정금(원) — 예치금 10% + 잔금 90% */
-const BID_FEE_TOTAL = 100000;
-const BID_FEE_DEPOSIT = Math.round(BID_FEE_TOTAL * 0.1);
-const BID_FEE_BALANCE = BID_FEE_TOTAL - BID_FEE_DEPOSIT;
+/**
+ * 참여 약정금은 공고의 추정가격에서 자동 계산합니다(0.1%, 천 원 단위, 5만~100만 원).
+ * 규칙은 bid-fee.ts 한 곳에 있고 화면·서버가 함께 씁니다.
+ */
 
 /** 미낙찰 시 보관금 10% 환불 요청 안내(문자 수신 번호) */
 const REFUND_PHONE = '010-2459-9811';
@@ -327,6 +334,25 @@ function cnBadge(extra: string) {
   return `shrink-0 text-[10px] font-bold border rounded-md px-1.5 py-0.5 ${extra}`;
 }
 
+/** 공고 카드에 붙는 예상 참여금 한 줄 (추정가격의 0.1%, 5만~100만 원) */
+const NoticeFeeLine = ({ price }: { price: number }) => {
+  const fee = resolveBidFee(price);
+  return (
+    <p className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-lg border border-[#059669]/30 bg-[#D1FAE5]/60 px-2.5 py-1.5 text-[10px] font-bold tabular-nums text-[#064E3B]">
+      <Wallet size={11} className="shrink-0" />
+      <span>
+        예상 참여금 약정 <strong>{won(fee.feeTotal)}원</strong> · 예치금 10%{' '}
+        <strong>{won(fee.deposit10)}원</strong>
+      </span>
+      <span className="font-medium text-[#047857]">
+        {fee.estimatedPrice > 0
+          ? `(추정가격 ${won(fee.estimatedPrice)}원의 0.1%)`
+          : '(공고 금액 미기재 · 최소 약정금)'}
+      </span>
+    </p>
+  );
+};
+
 export default function BiddingToolsSection({
   quoteTotal,
   quoteDirectCost,
@@ -353,7 +379,7 @@ export default function BiddingToolsSection({
   const [copiedKey, setCopiedKey] = useState<string>('');
   /** 입찰 분석·자문 신청 창 */
   const [applyOpen, setApplyOpen] = useState<boolean>(false);
-  const [applyNotice, setApplyNotice] = useState<{ name: string; no: string } | null>(null);
+  const [applyNotice, setApplyNotice] = useState<{ name: string; no: string; price: number } | null>(null);
   const [applyForm, setApplyForm] = useState({
     company: '',
     bizNo: '',
@@ -368,6 +394,10 @@ export default function BiddingToolsSection({
   const [applyError, setApplyError] = useState<string>('');
   const [applyBlocked, setApplyBlocked] = useState<boolean>(false);
   const [applyDoneId, setApplyDoneId] = useState<string>('');
+  /** 접수 응답으로 돌려받은 확정 참여금(없으면 미리 계산값) */
+  const [applyDoneFee, setApplyDoneFee] = useState<{ feeTotal: number; deposit10: number; balance90: number } | null>(
+    null,
+  );
   /** 서버(환경변수)에 인증키가 연결돼 있으면 방문자는 키를 넣지 않아도 조회된다. */
   const [serverKeyReady, setServerKeyReady] = useState<boolean>(false);
   const [keyChecked, setKeyChecked] = useState<boolean>(false);
@@ -531,13 +561,31 @@ export default function BiddingToolsSection({
   }, [keyChecked, hasKey]);
 
   const openApply = (notice?: BidNotice) => {
-    setApplyNotice(notice ? { name: notice.name, no: `${notice.no}${notice.ord ? `-${notice.ord}` : ''}` } : null);
+    setApplyNotice(
+      notice
+        ? {
+            name: notice.name,
+            no: `${notice.no}${notice.ord ? `-${notice.ord}` : ''}`,
+            price: Number.isFinite(notice.price) && notice.price > 0 ? Math.round(notice.price) : 0,
+          }
+        : null,
+    );
     setApplyError('');
     setApplyBlocked(false);
     setApplyAgreed(false);
     setApplyDoneId('');
+    setApplyDoneFee(null);
     setApplyOpen(true);
   };
+
+  /** 선택한 공고의 추정가격으로 자동 계산한 참여금(예치금 10% · 잔금 90%) */
+  const applyFee = useMemo(
+    () => resolveBidFee(applyNotice ? applyNotice.price : null),
+    [applyNotice],
+  );
+  const BID_FEE_TOTAL = applyFee.feeTotal;
+  const BID_FEE_DEPOSIT = applyFee.deposit10;
+  const BID_FEE_BALANCE = applyFee.balance90;
 
   const applyBizDigits = applyForm.bizNo.replace(/[^0-9]/g, '');
   const applyReady =
@@ -565,7 +613,8 @@ export default function BiddingToolsSection({
         body: JSON.stringify({
           ...applyForm,
           bizNo: applyBizDigits,
-          feeTotal: BID_FEE_TOTAL,
+          feeTotal: applyFee.feeTotal,
+          estimatedPrice: applyFee.estimatedPrice,
           noticeName: applyNotice?.name || '',
           noticeNo: applyNotice?.no || '',
         }),
@@ -575,6 +624,9 @@ export default function BiddingToolsSection({
         id?: string;
         error?: string;
         blocked?: boolean;
+        feeTotal?: number;
+        deposit10?: number;
+        balance90?: number;
       };
       if (!response.ok || !data?.ok) {
         setApplyBlocked(Boolean(data?.blocked));
@@ -583,6 +635,17 @@ export default function BiddingToolsSection({
       }
       setApplyBlocked(false);
       setApplyDoneId(data.id || '접수');
+      setApplyDoneFee(
+        Number.isFinite(Number(data.feeTotal))
+          ? {
+              feeTotal: Number(data.feeTotal),
+              deposit10: Number(data.deposit10) || Math.round(Number(data.feeTotal) * 0.1),
+              balance90:
+                Number(data.balance90) ||
+                Number(data.feeTotal) - Math.round(Number(data.feeTotal) * 0.1),
+            }
+          : { feeTotal: applyFee.feeTotal, deposit10: applyFee.deposit10, balance90: applyFee.balance90 },
+      );
       setApplyForm({ company: '', bizNo: '', manager: '', contact: '', license: '', memo: '' });
       setApplyAgreed(false);
     } catch {
@@ -1117,6 +1180,7 @@ export default function BiddingToolsSection({
                     {formatCloseAt(notice.closeAt)}
                   </p>
                 </div>
+                <NoticeFeeLine price={notice.price} />
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   <button
                     type="button"
@@ -1261,8 +1325,8 @@ export default function BiddingToolsSection({
           참여금 안내 · 입찰 자문 신청 (공고 없이도 가능)
         </button>
         <p className="mt-1.5 text-[10px] font-medium leading-relaxed text-[#44403C]">
-          기본 약정금 {won(BID_FEE_TOTAL)}원 기준 · 예치금 10% {won(BID_FEE_DEPOSIT)}원 · 낙찰 시 잔금 90%{' '}
-          {won(BID_FEE_BALANCE)}원
+          참여금 = 공고 {BID_FEE_RULE_TEXT} · 예치금 10% + 낙찰 시 잔금 90%. 공고를 고르지 않고 신청하면 기본
+          약정금 {won(BID_FEE_DEFAULT)}원 기준입니다.
         </p>
       </div>
 
@@ -1308,8 +1372,11 @@ export default function BiddingToolsSection({
                   확인 후 적어 주신 연락처로 연락드리겠습니다. 감사합니다.
                 </p>
                 <p className="mt-2 rounded-xl border border-[#059669]/30 bg-white/70 px-2.5 py-2 text-[10.5px] font-medium leading-relaxed text-[#064E3B]">
-                  참여 약정금 {won(BID_FEE_TOTAL)}원 · 예치금 10% {won(BID_FEE_DEPOSIT)}원 / 잔금 90%{' '}
-                  {won(BID_FEE_BALANCE)}원. 담당자가 연락해 예치금 입금 방법과 절차를 안내드립니다.
+                  참여 약정금{' '}
+                  <strong>{won((applyDoneFee || applyFee).feeTotal)}원</strong> · 예치금 10%{' '}
+                  <strong>{won((applyDoneFee || applyFee).deposit10)}원</strong> / 잔금 90%{' '}
+                  <strong>{won((applyDoneFee || applyFee).balance90)}원</strong>. 담당자가 연락해 예치금 입금 방법과
+                  절차를 안내드립니다.
                 </p>
                 <button
                   type="button"
@@ -1330,6 +1397,10 @@ export default function BiddingToolsSection({
                     <p className="mt-0.5 text-[10px] font-medium text-[#44403C]">
                       공고번호 {applyNotice.no || '-'}
                     </p>
+                    <p className="mt-0.5 text-[10px] font-medium tabular-nums text-[#44403C]">
+                      추정가격{' '}
+                      {applyNotice.price > 0 ? `${won(applyNotice.price)}원` : '공고문 금액 미기재'}
+                    </p>
                   </div>
                 )}
                 {!applyNotice && (
@@ -1338,15 +1409,46 @@ export default function BiddingToolsSection({
                   </p>
                 )}
 
-                {/* 참여금 구조 안내 */}
+                {/* 참여금 구조 안내 — 선택 공고의 추정가격에서 자동 계산 */}
                 <div className="rounded-2xl border border-[#D8CFC0] bg-[#EFE9DC] p-3.5">
                   <div className="flex items-center gap-1.5">
                     <Wallet size={14} className="text-[#064E3B]" />
                     <p className="text-[11.5px] font-extrabold text-[#1C1917]">입찰 참여금(예치금 10% · 잔금 90%)</p>
                   </div>
-                  <p className="mt-1 text-[10px] font-medium text-[#44403C]">
-                    기본 참여 약정금 <strong className="text-[#1C1917]">{won(BID_FEE_TOTAL)}원</strong> 기준 예시입니다.
+                  <p className="mt-1 text-[10px] font-medium leading-relaxed text-[#44403C]">
+                    {applyFee.estimatedPrice > 0 ? (
+                      <>
+                        선택한 공고 추정가격{' '}
+                        <strong className="tabular-nums text-[#1C1917]">{won(applyFee.estimatedPrice)}원</strong>의
+                        0.1%로 자동 계산했습니다.
+                      </>
+                    ) : applyNotice ? (
+                      <>이 공고는 금액 정보가 없어 최소 약정금 {won(BID_FEE_MIN)}원 기준으로 안내합니다.</>
+                    ) : (
+                      <>공고를 고르지 않은 신청이라 기본 약정금 {won(BID_FEE_DEFAULT)}원 기준으로 안내합니다.</>
+                    )}{' '}
+                    규칙: {BID_FEE_RULE_TEXT}.
                   </p>
+                  <div className="mt-2 grid grid-cols-3 gap-1.5 text-center">
+                    <div className="rounded-xl border border-[#D8CFC0] bg-white px-1.5 py-2">
+                      <p className="text-[9.5px] font-bold text-[#44403C]">참여 약정금</p>
+                      <p className="mt-0.5 text-[12px] font-extrabold tabular-nums text-[#1C1917]">
+                        {won(applyFee.feeTotal)}원
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-[#059669]/40 bg-[#D1FAE5] px-1.5 py-2">
+                      <p className="text-[9.5px] font-bold text-[#064E3B]">예치금 10%</p>
+                      <p className="mt-0.5 text-[12px] font-extrabold tabular-nums text-[#064E3B]">
+                        {won(applyFee.deposit10)}원
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-[#D8CFC0] bg-white px-1.5 py-2">
+                      <p className="text-[9.5px] font-bold text-[#44403C]">잔금 90%</p>
+                      <p className="mt-0.5 text-[12px] font-extrabold tabular-nums text-[#1C1917]">
+                        {won(applyFee.balance90)}원
+                      </p>
+                    </div>
+                  </div>
                   <ul className="mt-2 flex flex-col gap-1.5 text-[10.5px] font-medium leading-relaxed text-[#302B26]">
                     <li>
                       <strong className="text-[#064E3B]">① 입찰 시작 전</strong> — 예치금 10%{' '}

@@ -33,6 +33,12 @@ type BiddingApplication = {
   feeTotal: number;
   depositAmount: number;
   balanceAmount: number;
+  /** 계산 기준 공고 추정가격(원). 0이면 금액 정보 없음 */
+  estimatedPrice?: number;
+  /** 약정금·예치금 10%·잔금 90% 별칭(새 기록) */
+  feeAmount?: number;
+  deposit10?: number;
+  balance90?: number;
   settleStatus: string;
   depositConfirmedAt: string;
   refundedAt: string;
@@ -324,7 +330,7 @@ export default function AdminDashboard({
       if (!ok) return;
       await patchApp(app, {
         settleStatus: value,
-        reason: `낙찰 후 잔금 90%(${won(app.balanceAmount)}원) 미납`,
+        reason: `낙찰 후 잔금 90%(${won(app.balance90 ?? app.balanceAmount)}원) 미납`,
       });
       return;
     }
@@ -778,12 +784,23 @@ export default function AdminDashboard({
                           <span className="font-bold text-[#6B6459]">공고번호</span> {app.noticeNo || "-"}
                         </p>
                         <p>
-                          <span className="font-bold text-[#6B6459]">참여금</span> 약정 {won(app.feeTotal)}원 · 예치금 10%{" "}
-                          <strong>{won(app.depositAmount)}원</strong> / 잔금 90%{" "}
-                          <strong>{won(app.balanceAmount)}원</strong>
+                          <span className="font-bold text-[#6B6459]">참여금</span> 약정{" "}
+                          {won(app.feeAmount ?? app.feeTotal)}원 · 예치금 10%{" "}
+                          <strong>{won(app.deposit10 ?? app.depositAmount)}원</strong> / 잔금 90%{" "}
+                          <strong>{won(app.balance90 ?? app.balanceAmount)}원</strong>
                         </p>
                         <p className="sm:col-span-2">
                           <span className="font-bold text-[#6B6459]">공고명</span> {app.noticeName || "-"}
+                        </p>
+                        <p className="sm:col-span-2">
+                          <span className="font-bold text-[#6B6459]">추정가격</span>{" "}
+                          {app.estimatedPrice && app.estimatedPrice > 0 ? (
+                            <span className="tabular-nums">
+                              {won(app.estimatedPrice)}원의 0.1%로 계산
+                            </span>
+                          ) : (
+                            <span className="text-[#8A8378]">공고 금액 미기재 · 기본/최소 약정금</span>
+                          )}
                         </p>
                         {app.memo ? (
                           <p className="sm:col-span-2 whitespace-pre-wrap">

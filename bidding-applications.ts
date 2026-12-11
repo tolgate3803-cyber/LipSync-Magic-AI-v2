@@ -3,7 +3,10 @@
  *
  * - 방문자는 공고 카드에서 "이 공고 분석·자문 신청"을 눌러 회사명·사업자등록번호·담당자·연락처 등을 남깁니다.
  *   (POST /api/bidding/apply — 공개)
- * - 입찰 참여금은 기본 약정금 100,000원 기준으로 예치금 10%(10,000원)·잔금 90%(90,000원)로 나눠 기록합니다.
+ * - 입찰 참여금은 공고의 추정가격(presmptPrce 등)의 0.1%를 천 원 단위로 반올림해 정하고(최소 50,000원 ~ 최대 1,000,000원),
+ *   예치금 10%·잔금 90%로 나눠 estimatedPrice·feeAmount·deposit10·balance90에 함께 저장합니다.
+ *   공고 미선택 신청은 기본 약정금 100,000원, 금액 정보가 없는 공고는 최소 약정금 50,000원입니다.
+ *   계산 규칙은 bid-fee.ts 한 곳에 있으며 화면도 같은 함수를 씁니다.
  *   ※ 실제 PG 자동결제·자동이체·자동환불이 아닙니다. 사이트는 조건 안내와 정산 기록만 담당하고,
  *     입금·환불은 관리자가 확인해 상태를 남깁니다.
  * - 신청 목록·차단 목록은 사장님(#admin, ADMIN_PASSWORD 인증)만 읽고 고칠 수 있습니다.
@@ -18,6 +21,7 @@
  */
 import crypto from "crypto";
 import type { Express, Request, RequestHandler, Response } from "express";
+import { BID_FEE_DEFAULT, BID_FEE_MAX, BID_FEE_MIN, BID_FEE_RATE, splitBidFee, settleBidFee } from "./bid-fee";
 
 const DEFAULT_PROJECT_ID = "gen-lang-client-0252291188";
 const DEFAULT_DATABASE_ID = "ai-studio-43592f94-3fb9-49c8-9989-3d96e7fb1737";
@@ -39,8 +43,8 @@ export const SETTLE_STATUSES = [
 ] as const;
 export type SettleStatus = (typeof SETTLE_STATUSES)[number];
 
-/** 기본 참여 약정금(원). 예치금 10% + 잔금 90%로 나뉩니다. */
-export const DEFAULT_FEE_TOTAL = 100000;
+/** 기본 참여 약정금(원). 공고를 고르지 않은 신청에 씁니다. 예치금 10% + 잔금 90%로 나뉩니다. */
+export const DEFAULT_FEE_TOTAL = BID_FEE_DEFAULT;
 
 export const BLOCKED_MESSAGE =
   "미납 이력으로 입찰 참여가 제한된 업체/사업자번호입니다. 본 사이트의 모든 입찰 참여가 제한되며, 문의는 사이트 관리자에게 연락해 주세요.";
@@ -65,6 +69,14 @@ type Application = {
   depositAmount: number;
   /** 잔금 90%(원) */
   balanceAmount: number;
+  /** 계산 기준 공고 추정가격(원). 0이면 금액 정보 없음 */
+  estimatedPrice: number;
+  /** 정산용 별칭 — 약정금 */
+  feeAmount: number;
+  /** 정산용 별칭 — 예치금 10% */
+  deposit10: number;
+  /** 정산용 별칭 — 잔금 90% */
+  balance90: number;
   settleStatus: SettleStatus;
   /** 예치금 확인 시각 */
   depositConfirmedAt: string;
@@ -132,11 +144,7 @@ const nameKey = (value: unknown): string =>
     .replace(/\s+/g, "")
     .toLowerCase();
 
-const feeParts = (feeTotal: number) => {
-  const total = Math.round(feeTotal);
-  const deposit = Math.round(total * 0.1);
-  return { feeTotal: total, depositAmount: deposit, balanceAmount: total - deposit };
-};
+const feeParts = (feeTotal: number) => splitBidFee(feeTotal);
 
 export function registerBiddingApplications(
   app: Express,
@@ -163,10 +171,11 @@ export function registerBiddingApplications(
   };
 
   const normalizeItem = (row: any): Application => {
+    // 새 기록은 estimatedPrice·feeAmount·deposit10·balance90을 쓰고,
+    // 예전 기록(예: 오주건설)은 없으므로 기본 100,000원(10,000/90,000)으로 보여 준다.
+    const storedFee = Number(row?.feeAmount ?? row?.feeTotal);
     const parts = feeParts(
-      Number.isFinite(Number(row?.feeTotal)) && Number(row.feeTotal) > 0
-        ? Number(row.feeTotal)
-        : DEFAULT_FEE_TOTAL,
+      Number.isFinite(storedFee) && storedFee > 0 ? storedFee : DEFAULT_FEE_TOTAL,
     );
     const settle = (SETTLE_STATUSES as readonly string[]).includes(row?.settleStatus)
       ? (row.settleStatus as SettleStatus)
@@ -175,8 +184,14 @@ export function registerBiddingApplications(
       ...row,
       bizNo: bizDigits(row?.bizNo),
       feeTotal: parts.feeTotal,
-      depositAmount: parts.depositAmount,
-      balanceAmount: parts.balanceAmount,
+      depositAmount: parts.deposit10,
+      balanceAmount: parts.balance90,
+      estimatedPrice: Number.isFinite(Number(row?.estimatedPrice)) && Number(row.estimatedPrice) > 0
+        ? Math.round(Number(row.estimatedPrice))
+        : 0,
+      feeAmount: parts.feeTotal,
+      deposit10: parts.deposit10,
+      balance90: parts.balance90,
       settleStatus: settle,
       status: (BIDDING_STATUSES as readonly string[]).includes(row?.status)
         ? (row.status as BiddingStatus)
@@ -422,12 +437,9 @@ export function registerBiddingApplications(
       });
       return;
     }
-    const requestedFee = Number(body.feeTotal);
-    const parts = feeParts(
-      Number.isFinite(requestedFee) && requestedFee >= 10000 && requestedFee <= 10000000
-        ? requestedFee
-        : DEFAULT_FEE_TOTAL,
-    );
+    // 참여금은 공고 추정가격의 0.1%(천 원 단위, 5만~100만 원)로 서버가 다시 계산한다.
+    // 금액 정보가 없는 공고·공고 미선택 신청은 보낸 약정금이 범위 안일 때만 쓰고 아니면 기본 약정금.
+    const fee = settleBidFee(body.estimatedPrice, body.feeTotal);
     const now = new Date().toISOString();
     const row: Application = {
       id: crypto.randomBytes(8).toString("hex"),
@@ -443,9 +455,13 @@ export function registerBiddingApplications(
       memo: clean(body.memo, 600),
       status: "상담대기",
       adminMemo: "",
-      feeTotal: parts.feeTotal,
-      depositAmount: parts.depositAmount,
-      balanceAmount: parts.balanceAmount,
+      feeTotal: fee.feeTotal,
+      depositAmount: fee.deposit10,
+      balanceAmount: fee.balance90,
+      estimatedPrice: fee.estimatedPrice,
+      feeAmount: fee.feeTotal,
+      deposit10: fee.deposit10,
+      balance90: fee.balance90,
       settleStatus: "참여금 안내 전",
       depositConfirmedAt: "",
       refundedAt: "",
@@ -463,6 +479,10 @@ export function registerBiddingApplications(
       feeTotal: row.feeTotal,
       depositAmount: row.depositAmount,
       balanceAmount: row.balanceAmount,
+      estimatedPrice: row.estimatedPrice,
+      feeAmount: row.feeAmount,
+      deposit10: row.deposit10,
+      balance90: row.balance90,
     });
   });
 
@@ -474,6 +494,7 @@ export function registerBiddingApplications(
       statuses: BIDDING_STATUSES,
       settleStatuses: SETTLE_STATUSES,
       defaultFeeTotal: DEFAULT_FEE_TOTAL,
+      feeRule: { rate: BID_FEE_RATE, min: BID_FEE_MIN, max: BID_FEE_MAX, defaultTotal: BID_FEE_DEFAULT },
       items: [...items].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)),
       blocks: [...blocks].sort((a, b) => (a.blockedAt < b.blockedAt ? 1 : -1)),
       storage,
