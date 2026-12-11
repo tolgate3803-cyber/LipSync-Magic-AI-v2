@@ -18,6 +18,7 @@ import {
   Info,
   Layers,
   Loader2,
+  MessageSquare,
   RefreshCw,
   ScanLine,
   ShieldCheck,
@@ -64,6 +65,21 @@ const DATA_KEY_STORAGE = 'sb_data_go_kr_service_key';
 const BID_FEE_TOTAL = 100000;
 const BID_FEE_DEPOSIT = Math.round(BID_FEE_TOTAL * 0.1);
 const BID_FEE_BALANCE = BID_FEE_TOTAL - BID_FEE_DEPOSIT;
+
+/** 미낙찰 시 보관금 10% 환불 요청 안내(문자 수신 번호) */
+const REFUND_PHONE = '010-2459-9811';
+const REFUND_SMS_BODY =
+  '[입찰 참여금 10% 환불 요청]\n' +
+  '업체명: \n' +
+  '담당자명: \n' +
+  '환불받을 은행: \n' +
+  '계좌번호: \n' +
+  '연락처: \n';
+const REFUND_GUIDE =
+  `미낙찰 시 보관금(10%) 환불 요청 방법: ${REFUND_PHONE}로 [입찰 참여 업체명 / 담당자명 / 환불받으실 은행·계좌번호]를 문자로 보내 주시면 확인 후 입금 환불 처리해 드립니다.`;
+const REFUND_SMS_HREF = `sms:${REFUND_PHONE.replace(/[^0-9+]/g, '')}?body=${encodeURIComponent(
+  REFUND_SMS_BODY,
+)}`;
 
 /** 사업자등록번호를 123-45-67890 모양으로 보여 준다(저장은 숫자만). */
 const formatBizNo = (value: string) => {
@@ -347,6 +363,7 @@ export default function BiddingToolsSection({
     memo: '',
   });
   const [applyAgreed, setApplyAgreed] = useState<boolean>(false);
+  const [copiedRefund, setCopiedRefund] = useState<boolean>(false);
   const [applyBusy, setApplyBusy] = useState<boolean>(false);
   const [applyError, setApplyError] = useState<string>('');
   const [applyBlocked, setApplyBlocked] = useState<boolean>(false);
@@ -572,6 +589,16 @@ export default function BiddingToolsSection({
       setApplyError('서버에 연결하지 못했습니다. 네트워크 상태를 확인해 주세요.');
     } finally {
       setApplyBusy(false);
+    }
+  };
+
+  const copyRefundGuide = async () => {
+    try {
+      await navigator.clipboard.writeText(REFUND_GUIDE);
+      setCopiedRefund(true);
+      window.setTimeout(() => setCopiedRefund(false), 1800);
+    } catch {
+      setCopiedRefund(false);
     }
   };
 
@@ -1334,6 +1361,38 @@ export default function BiddingToolsSection({
                       <strong className="text-[#064E3B]">{won(BID_FEE_BALANCE)}원</strong> 입금 완료 후 입찰 참여·자문 권리 확정
                     </li>
                   </ul>
+                  <div className="mt-2 rounded-xl border border-[#059669]/40 bg-white p-2.5">
+                    <p className="flex items-center gap-1 text-[10.5px] font-extrabold text-[#064E3B]">
+                      <MessageSquare size={12} /> 미낙찰 시 보관금(10%) 환불 요청 방법
+                    </p>
+                    <p className="mt-1 text-[10.5px] font-medium leading-relaxed text-[#302B26]">
+                      <a
+                        href={`tel:${REFUND_PHONE.replace(/[^0-9+]/g, '')}`}
+                        className="font-extrabold text-[#064E3B] underline underline-offset-2"
+                      >
+                        {REFUND_PHONE}
+                      </a>
+                      로 [입찰 참여 업체명 / 담당자명 / 환불받으실 은행·계좌번호]를 문자로 보내 주시면 확인 후
+                      입금 환불 처리해 드립니다.
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      <a
+                        href={REFUND_SMS_HREF}
+                        className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-[#059669] px-2.5 py-1.5 text-[10.5px] font-bold text-white hover:bg-[#047857]"
+                      >
+                        <MessageSquare size={12} />
+                        문자로 환불 요청
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => void copyRefundGuide()}
+                        className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#059669]/40 bg-[#D1FAE5] px-2.5 py-1.5 text-[10.5px] font-bold text-[#064E3B] hover:bg-[#A7F3D0]"
+                      >
+                        {copiedRefund ? <Check size={12} /> : <Copy size={12} />}
+                        {copiedRefund ? '복사됨' : '안내 문구 복사'}
+                      </button>
+                    </div>
+                  </div>
                   <p className="mt-2 rounded-lg border border-[#D8CFC0] bg-[#FAF8F5] px-2 py-1.5 text-[9.5px] font-medium leading-relaxed text-[#5B554C]">
                     ※ 이 사이트는 자동 결제·자동 이체·자동 환불을 하지 않습니다. 접수 후 담당자가 입금 방법을
                     안내하고, 예치·환불·완납·미납 차단은 관리자 화면에서 확인해 기록합니다.
