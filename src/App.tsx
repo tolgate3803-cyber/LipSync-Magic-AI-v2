@@ -2685,7 +2685,26 @@ export default function App() {
     try { if (LS_STORE) LS_STORE.setItem('arch.quotes.v1', JSON.stringify(next)); } catch (e) { /* 무시 */ }
   };
 
+  /* 첫 화면 바로가기 — 입찰공고 탭으로 전환 후 해당 구역으로 이동 */
+  const goToBidding = () => {
+    setActiveTab('estimate');
+    setEstimateView('bidding');
+    window.setTimeout(() => {
+      document.getElementById('bidding-tools')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 140);
+  };
 
+  /* 첫 화면 바로가기 — 견적 탭의 바닥평수 입력칸으로 이동 */
+  const goToEstimateInput = () => {
+    setActiveTab('estimate');
+    setEstimateView('estimate');
+    window.setTimeout(() => {
+      const el = document.getElementById('master-pyung-area') as HTMLInputElement | null;
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.focus({ preventScroll: true });
+    }, 140);
+  };
 
   return (
     <div className="min-h-screen w-full flex flex-col lg:flex-row overflow-x-hidden pt-[max(3.25rem,calc(env(safe-area-inset-top)+2rem))] sm:pt-14 lg:pt-16 px-3.5 sm:px-6 lg:px-8 pb-40 lg:pb-32 bg-[#F7F4EC] text-[#1C1917] selection:bg-[#D1FAE5] selection:text-[#064E3B] relative gap-6">
@@ -2849,6 +2868,15 @@ export default function App() {
 
           {/* Quick Info & Action Footer in Sidebar */}
           <div className="mt-1 pt-3 border-t border-[#6E655D] flex flex-col gap-2.5">
+            <button
+              type="button"
+              onClick={goToBidding}
+              className="min-h-[44px] w-full rounded-xl border border-[#10B981] bg-[#059669] hover:bg-[#047857] px-3 py-2 text-[11px] font-bold text-white transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-sm select-none"
+            >
+              <span>🏛️</span>
+              <span>실시간 나라장터 입찰공고 바로 보기</span>
+              <ChevronRight size={13} className="shrink-0" />
+            </button>
             <div className="bg-[#6E655D] border border-[#A3988B] rounded-xl p-2.5 flex items-center gap-2.5 text-left">
               <span className="text-base shrink-0">🏛️</span>
               <div className="flex flex-col">
@@ -2965,6 +2993,52 @@ export default function App() {
             transition={{ duration: 0.25 }}
             className="w-full flex-1 flex flex-col max-w-4xl mx-auto gap-5 text-left"
           >
+            {/* 🏛️ 첫 화면 핵심 동선 — 무료 견적 + 실시간 나라장터 건축 입찰공고 */}
+            <div className="relative overflow-hidden rounded-2xl border border-[#6E655D] bg-[#5F574F] p-4 sm:p-5 shadow-[0_6px_24px_rgba(15,23,42,0.16)]">
+              <div className="absolute -right-8 -top-10 h-32 w-32 rounded-full bg-[#059669]/25 blur-2xl pointer-events-none" />
+              <div className="relative flex flex-col gap-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1.5 rounded-md border border-[#10B981]/60 bg-[#059669] px-2 py-0.5 text-[10px] font-extrabold tracking-wider text-white">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#6EE7B7] animate-pulse" />
+                    LIVE
+                  </span>
+                  <span className="rounded-md border border-[#A3988B] bg-[#6E655D] px-2 py-0.5 text-[10px] font-bold text-[#6EE7B7]">무료 견적</span>
+                  <h2 className="w-full sm:w-auto text-sm sm:text-base font-extrabold leading-snug text-[#FAF8F5]">
+                    건축 공사비 견적 + 나라장터 건축 입찰공고 한곳에서
+                  </h2>
+                </div>
+                <p className="text-[11px] sm:text-xs font-medium leading-relaxed text-[#E7E2D8]">
+                  바닥면적만 넣으면 42개 공정 공사비와 엑셀 견적서가 바로 나오고, 나라장터에 올라온 건축·설계 입찰공고는 앱 안에서 바로 확인합니다. 회원가입·결제 없이 무료입니다.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={goToBidding}
+                    className="min-h-[56px] w-full rounded-xl border border-[#10B981] bg-[#059669] hover:bg-[#047857] px-3.5 py-2.5 text-white transition-colors cursor-pointer flex items-center gap-2.5 shadow-sm select-none"
+                  >
+                    <span className="text-lg shrink-0">🏛️</span>
+                    <span className="flex flex-col text-left min-w-0">
+                      <span className="text-xs sm:text-[13px] font-extrabold leading-snug">실시간 나라장터 건축 입찰공고 바로 보기</span>
+                      <span className="text-[10px] font-semibold text-[#D1FAE5] leading-snug">최근 6일 공고 · 투찰가 계산기</span>
+                    </span>
+                    <ChevronRight size={16} className="ml-auto shrink-0" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={goToEstimateInput}
+                    className="min-h-[56px] w-full rounded-xl border border-[#A3988B] bg-[#6E655D] hover:bg-[#A3988B] px-3.5 py-2.5 text-[#FAF8F5] transition-colors cursor-pointer flex items-center gap-2.5 select-none"
+                  >
+                    <span className="text-lg shrink-0">📊</span>
+                    <span className="flex flex-col text-left min-w-0">
+                      <span className="text-xs sm:text-[13px] font-extrabold leading-snug">무료 견적 지금 계산하기</span>
+                      <span className="text-[10px] font-semibold text-[#E7E2D8] leading-snug">평수만 입력 · 2026 표준품셈</span>
+                    </span>
+                    <ChevronRight size={16} className="ml-auto shrink-0" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
             {/* Intro Video Card (첫 화면 고정) */}
             <IntroVideoSection />
 

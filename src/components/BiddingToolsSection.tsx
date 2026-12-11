@@ -785,7 +785,7 @@ export default function BiddingToolsSection({
   const keywordSearchUrl = G2B_LIST_URL;
 
   return (
-    <section className="w-full flex flex-col gap-5 text-left">
+    <section id="bidding-tools" className="w-full flex flex-col gap-5 text-left scroll-mt-24">
       {/* ================= 헤더 ================= */}
       <div className="relative overflow-hidden rounded-3xl border border-[#6E655D] bg-[#5F574F] p-5 md:p-6 text-[#FAF8F5]">
         <div className="absolute -right-10 -top-12 h-40 w-40 rounded-full bg-[#059669]/20 blur-2xl pointer-events-none" />
