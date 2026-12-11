@@ -1,4 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  BID_FLOOR_RATE,
+  RECOMMEND_DISCLAIMER,
+  autoFillNote,
+  floorReferencePrice,
+  recommendSmsBody,
+  recommendSmsHref,
+} from "@/recommend";
 
 /**
  * 사장님 전용 방문·활동 통계 화면 (#admin)
@@ -44,6 +52,12 @@ type BiddingApplication = {
   refundedAt: string;
   settledAt: string;
   blockedAt: string;
+  /** 사장님이 입력한 추천 예상가(원). 0이면 미입력 */
+  recommendedPrice?: number;
+  /** 추천 예상가 분석 메모 */
+  recommendedNote?: string;
+  /** 추천 예상가 마지막 저장 시각 */
+  recommendedUpdatedAt?: string;
 };
 
 type BlockedCompany = {
@@ -86,8 +100,17 @@ type BidResult = {
   status?: "won" | "lost" | "no-result" | "need-approval" | "no-key" | "error";
   message?: string;
   detail?: string;
-  winner?: { company: string; bizNo: string; amount: number; rank: string; openedAt: string } | null;
+  winner?: {
+    company: string;
+    bizNo: string;
+    amount: number;
+    rank: string;
+    openedAt: string;
+    rate?: string;
+    name?: string;
+  } | null;
   entries?: Array<{ company: string; bizNo: string; amount: number; rank: string; openedAt: string }>;
+  searched?: { windows?: number; pages?: number };
   links?: Array<{ label: string; url: string }>;
 };
 
@@ -160,6 +183,11 @@ export default function AdminDashboard({
   const [appsError, setAppsError] = useState("");
   const [appsBusyId, setAppsBusyId] = useState("");
   const [memoDrafts, setMemoDrafts] = useState<Record<string, string>>({});
+  /** 추천 예상가·분석 메모 입력 중인 값(저장 전) */
+  const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
+  const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
+  /** 추천 예상가 저장 중인 신청 id */
+  const [recBusyId, setRecBusyId] = useState("");
   const [blockDraft, setBlockDraft] = useState({ company: "", bizNo: "", reason: "" });
   const [blockBusy, setBlockBusy] = useState("");
   const [results, setResults] = useState<Record<string, BidResult>>({});
@@ -287,9 +315,16 @@ export default function AdminDashboard({
 
   const patchApp = async (
     app: BiddingApplication,
-    patch: { status?: string; adminMemo?: string; settleStatus?: string; reason?: string },
-  ) => {
-    if (appsBusyId) return;
+    patch: {
+      status?: string;
+      adminMemo?: string;
+      settleStatus?: string;
+      reason?: string;
+      recommendedPrice?: number;
+      recommendedNote?: string;
+    },
+  ): Promise<boolean> => {
+    if (appsBusyId) return false;
     setAppsBusyId(app.id);
     setAppsError("");
     try {
@@ -308,16 +343,73 @@ export default function AdminDashboard({
       };
       if (!res.ok || !data?.ok || !data.item) {
         setAppsError(data?.error || "저장하지 못했습니다.");
-        return;
+        return false;
       }
       const saved = data.item;
       setApps((prev) => prev.map((row) => (row.id === saved.id ? saved : row)));
       if (Array.isArray(data.blocks)) setBlocks(data.blocks);
+      return true;
     } catch {
       setAppsError("서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+      return false;
     } finally {
       setAppsBusyId("");
     }
+  };
+
+  /** 추천 예상가 칸에 지금 보여 줄 값(입력 중이면 그 값, 아니면 저장된 값) */
+  const priceValueOf = (app: BiddingApplication): string =>
+    priceDrafts[app.id] ?? (app.recommendedPrice && app.recommendedPrice > 0 ? String(app.recommendedPrice) : "");
+
+  /** 분석 메모 칸에 지금 보여 줄 값 */
+  const noteValueOf = (app: BiddingApplication): string =>
+    noteDrafts[app.id] ?? app.recommendedNote ?? "";
+
+  /** 공고 추정가격 × 낙찰하한율 참고치로 추천 예상가·메모 초기값을 채운다. */
+  const autoFillRecommend = (app: BiddingApplication) => {
+    const est = Number(app.estimatedPrice) || 0;
+    if (est <= 0) {
+      setAppsError(
+        "이 신청에는 공고 추정가격이 없어 자동으로 계산할 수 없습니다. 추천 예상가를 직접 숫자로 적어 주세요.",
+      );
+      return;
+    }
+    const price = floorReferencePrice(est);
+    setPriceDrafts((prev) => ({ ...prev, [app.id]: String(price) }));
+    setNoteDrafts((prev) => ({ ...prev, [app.id]: autoFillNote(est, price) }));
+    setAppsError("");
+  };
+
+  /** 추천 예상가·분석 메모를 Firestore 신청 기록에 저장한다. */
+  const saveRecommend = async (app: BiddingApplication) => {
+    if (recBusyId) return;
+    const raw = priceValueOf(app).replace(/[^0-9]/g, "");
+    const price = raw ? Number(raw) : 0;
+    if (!Number.isFinite(price) || price < 0) {
+      setAppsError("추천 예상가는 원 단위 숫자로 적어 주세요.");
+      return;
+    }
+    setRecBusyId(app.id);
+    try {
+      const ok = await patchApp(app, { recommendedPrice: price, recommendedNote: noteValueOf(app) });
+      if (ok) {
+        setPriceDrafts((prev) => ({ ...prev, [app.id]: price > 0 ? String(price) : "" }));
+      }
+    } finally {
+      setRecBusyId("");
+    }
+  };
+
+  /** 저장된 추천 예상가를 신청자 연락처로 문자(sms:)로 보낼 때 쓰는 링크 */
+  const recommendSmsLink = (app: BiddingApplication): string => {
+    const body = recommendSmsBody({
+      company: app.company,
+      noticeNo: app.noticeNo,
+      noticeName: app.noticeName,
+      price: app.recommendedPrice || 0,
+      note: app.recommendedNote || "",
+    });
+    return recommendSmsHref(app.contact, body);
   };
 
   /** 원클릭 정산 상태 변경(미납 차단은 한 번 더 확인) */
@@ -858,6 +950,7 @@ export default function AdminDashboard({
                                 최종낙찰 {results[app.id].winner?.company || "-"} · 사업자번호{" "}
                                 {showBizNo(results[app.id].winner?.bizNo || "")} · 낙찰금액{" "}
                                 {won(results[app.id].winner?.amount)}원
+                                {results[app.id].winner?.rate ? ` · 낙찰률 ${results[app.id].winner?.rate}%` : ""}
                                 {results[app.id].winner?.openedAt ? ` · 개찰 ${results[app.id].winner?.openedAt}` : ""}
                               </p>
                             ) : null}
@@ -903,6 +996,90 @@ export default function AdminDashboard({
                           {app.refundedAt ? ` · 환불 ${new Date(app.refundedAt).toLocaleDateString("ko-KR")}` : ""}
                           {app.settledAt ? ` · 완납 ${new Date(app.settledAt).toLocaleDateString("ko-KR")}` : ""}
                           {app.blockedAt ? ` · 차단 ${new Date(app.blockedAt).toLocaleDateString("ko-KR")}` : ""}
+                        </p>
+                      </div>
+
+                      {/* 🎯 추천 예상가 입력·전달 */}
+                      <div className="mt-3 rounded-xl border border-[#059669]/35 bg-[#F0FDF4]/70 p-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <p className="text-[11.5px] font-extrabold text-[#064E3B]">🎯 추천 예상가 · 분석 메모</p>
+                          <p className="text-[10.5px] font-medium text-[#047857]">
+                            {app.recommendedUpdatedAt
+                              ? `저장 ${new Date(app.recommendedUpdatedAt).toLocaleString("ko-KR", { hour12: false })}`
+                              : "아직 저장 전"}
+                          </p>
+                        </div>
+                        <div className="mt-1.5 flex flex-col gap-1.5 sm:flex-row sm:items-center">
+                          <label className="flex flex-1 flex-col gap-0.5">
+                            <span className="text-[10px] font-bold text-[#3F3A33]">추천 예상가(원)</span>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={priceValueOf(app)}
+                              onChange={(e) =>
+                                setPriceDrafts((prev) => ({
+                                  ...prev,
+                                  [app.id]: e.target.value.replace(/[^0-9]/g, ""),
+                                }))
+                              }
+                              placeholder="예: 87745000"
+                              className="w-full rounded-lg border border-[#D8CFC0] bg-white px-2.5 py-2 text-[13px] font-bold tabular-nums outline-none focus:border-[#059669]"
+                            />
+                          </label>
+                          <div className="flex gap-1.5 sm:pt-3.5">
+                            <button
+                              type="button"
+                              onClick={() => autoFillRecommend(app)}
+                              className="min-h-[38px] rounded-lg border border-[#059669]/40 bg-[#D1FAE5] px-2.5 py-1.5 text-[11.5px] font-bold text-[#064E3B] hover:bg-[#A7F3D0]"
+                              title={`추정가격 × 낙찰하한율 ${BID_FLOOR_RATE}% 참고치`}
+                            >
+                              자동 채우기
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void saveRecommend(app)}
+                              disabled={recBusyId === app.id || appsBusyId === app.id}
+                              className="min-h-[38px] rounded-lg px-3 py-1.5 text-[11.5px] font-bold text-white disabled:opacity-60"
+                              style={{ backgroundColor: accent }}
+                            >
+                              {recBusyId === app.id ? "저장 중…" : "저장"}
+                            </button>
+                          </div>
+                        </div>
+                        <label className="mt-1.5 flex flex-col gap-0.5">
+                          <span className="text-[10px] font-bold text-[#3F3A33]">분석 메모</span>
+                          <input
+                            type="text"
+                            value={noteValueOf(app)}
+                            onChange={(e) =>
+                              setNoteDrafts((prev) => ({ ...prev, [app.id]: e.target.value }))
+                            }
+                            placeholder="예: 하한율 87.745% 기준, 경쟁 여유 0.3% 반영 권장"
+                            className="w-full rounded-lg border border-[#D8CFC0] bg-white px-2.5 py-2 text-[12.5px] outline-none focus:border-[#059669]"
+                          />
+                        </label>
+                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
+                          <p className="text-[10.5px] font-bold tabular-nums text-[#064E3B]">
+                            {Number(priceValueOf(app).replace(/[^0-9]/g, "")) > 0
+                              ? `추천 예상가 ${won(Number(priceValueOf(app).replace(/[^0-9]/g, "")))}원`
+                              : "추천 예상가를 적고 저장해 주세요."}
+                          </p>
+                          {app.recommendedPrice && app.recommendedPrice > 0 ? (
+                            <a
+                              href={recommendSmsLink(app)}
+                              className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-[#059669] px-2.5 py-1.5 text-[11.5px] font-bold text-white hover:bg-[#047857]"
+                            >
+                              📩 문자로 예상가 보내기
+                            </a>
+                          ) : (
+                            <span className="text-[10.5px] font-medium text-[#047857]">
+                              저장하면 문자 보내기 버튼이 열립니다.
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1.5 text-[10px] leading-relaxed text-[#047857]">
+                          자동 채우기 = 공고 추정가격 × 낙찰하한율 {BID_FLOOR_RATE}%(사정률 100% 가정) 참고치.
+                          보내기 전 꼭 확인·수정하세요. 문자에는 “{RECOMMEND_DISCLAIMER}” 문구가 함께 들어갑니다.
                         </p>
                       </div>
 

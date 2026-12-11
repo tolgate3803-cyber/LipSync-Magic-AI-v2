@@ -11,6 +11,9 @@
  *     입금·환불은 관리자가 확인해 상태를 남깁니다.
  * - 신청 목록·차단 목록은 사장님(#admin, ADMIN_PASSWORD 인증)만 읽고 고칠 수 있습니다.
  *   (GET/PATCH/DELETE /api/admin/bidding-applications, GET/POST/DELETE /api/admin/bidding-blocks)
+ * - 사장님은 #admin 에서 신청 건마다 추천 예상가(원)·분석 메모를 저장할 수 있고(PATCH),
+ *   그 값은 신청자가 자기 신청을 조회할 때만 보입니다.
+ *   (POST /api/bidding/lookup — 사업자등록번호 또는 업체명 + 연락처 뒤 4자리 일치 건만 반환)
  * - 미납(낙찰 후 잔금 90% 미입금)으로 차단된 업체명·사업자등록번호는 영구 차단 목록에 남고,
  *   같은 이름 또는 같은 사업자등록번호로 다시 신청하면 서버가 403으로 거부합니다.
  * - Render 무료 플랜은 재시작 때 파일이 사라지므로 방문 통계와 같은 방식으로
@@ -22,6 +25,7 @@
 import crypto from "crypto";
 import type { Express, Request, RequestHandler, Response } from "express";
 import { BID_FEE_DEFAULT, BID_FEE_MAX, BID_FEE_MIN, BID_FEE_RATE, splitBidFee, settleBidFee } from "./bid-fee";
+import { RECOMMEND_DISCLAIMER_LONG } from "./recommend";
 
 const DEFAULT_PROJECT_ID = "gen-lang-client-0252291188";
 const DEFAULT_DATABASE_ID = "ai-studio-43592f94-3fb9-49c8-9989-3d96e7fb1737";
@@ -86,6 +90,12 @@ type Application = {
   settledAt: string;
   /** 미납으로 차단된 시각 */
   blockedAt: string;
+  /** 사장님이 입력한 추천 예상가(원). 0이면 미입력 */
+  recommendedPrice: number;
+  /** 추천 예상가 분석 메모 */
+  recommendedNote: string;
+  /** 추천 예상가 마지막 저장 시각 */
+  recommendedUpdatedAt: string;
 };
 
 /** 미납으로 입찰 참여가 영구 제한된 업체 */
@@ -201,6 +211,12 @@ export function registerBiddingApplications(
       refundedAt: typeof row?.refundedAt === "string" ? row.refundedAt : "",
       settledAt: typeof row?.settledAt === "string" ? row.settledAt : "",
       blockedAt: typeof row?.blockedAt === "string" ? row.blockedAt : "",
+      recommendedPrice:
+        Number.isFinite(Number(row?.recommendedPrice)) && Number(row.recommendedPrice) > 0
+          ? Math.round(Number(row.recommendedPrice))
+          : 0,
+      recommendedNote: typeof row?.recommendedNote === "string" ? row.recommendedNote : "",
+      recommendedUpdatedAt: typeof row?.recommendedUpdatedAt === "string" ? row.recommendedUpdatedAt : "",
     };
   };
 
@@ -467,6 +483,9 @@ export function registerBiddingApplications(
       refundedAt: "",
       settledAt: "",
       blockedAt: "",
+      recommendedPrice: 0,
+      recommendedNote: "",
+      recommendedUpdatedAt: "",
     };
     items.push(row);
     if (items.length > LIMIT) items = items.slice(-LIMIT);
@@ -483,6 +502,109 @@ export function registerBiddingApplications(
       feeAmount: row.feeAmount,
       deposit10: row.deposit10,
       balance90: row.balance90,
+    });
+  });
+
+  // ── 신청자 본인 조회 ────────────────────────────────────────
+  // 사업자등록번호(또는 업체명) + 신청 시 적은 연락처 뒷 4자리가 모두 맞을 때만
+  // 그 신청 건의 정산 상태와 사장님이 입력한 추천 예상가·분석 메모를 돌려준다.
+  // 전체 신청 목록이나 다른 업체 정보는 절대 내려보내지 않는다.
+  const lookupRecent = new Map<string, number[]>();
+  const lookupTooMany = (req: Request): boolean => {
+    const ip = ipOf(req);
+    const now = Date.now();
+    const list = (lookupRecent.get(ip) || []).filter((t) => now - t < 10 * 60 * 1000);
+    if (list.length >= 15) {
+      lookupRecent.set(ip, list);
+      return true;
+    }
+    list.push(now);
+    lookupRecent.set(ip, list);
+    if (lookupRecent.size > 2000) lookupRecent.delete(lookupRecent.keys().next().value as string);
+    return false;
+  };
+
+  /** 연락처는 가운데를 지워 보여 준다 (010-****-5678) */
+  const maskContact = (value: string): string => {
+    const digits = String(value || "").replace(/[^0-9]/g, "");
+    if (digits.length < 7) return "****";
+    return `${digits.slice(0, 3)}-****-${digits.slice(-4)}`;
+  };
+
+  app.post("/api/bidding/lookup", async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (lookupTooMany(req)) {
+      res.status(429).json({
+        ok: false,
+        error: "조회를 너무 여러 번 시도했습니다. 10분 뒤에 다시 시도해 주세요.",
+      });
+      return;
+    }
+    await ensureLoaded();
+    if (c.enabled && !loaded) {
+      res.status(503).json({
+        ok: false,
+        error: "지금 조회 저장소 연결이 잠시 불안정합니다. 1분 뒤에 다시 시도해 주세요.",
+      });
+      return;
+    }
+    const body = req.body || {};
+    const bizNo = bizDigits(body.bizNo);
+    const company = clean(body.company, 80);
+    const last4 = String(body.contactLast4 ?? body.last4 ?? "")
+      .replace(/[^0-9]/g, "")
+      .slice(0, 4);
+    if ((bizNo.length !== 10 && company.length < 2) || last4.length !== 4) {
+      res.status(400).json({
+        ok: false,
+        error:
+          "사업자등록번호(숫자 10자리) 또는 업체명과, 신청할 때 적은 연락처 뒷 4자리를 정확히 적어 주세요.",
+      });
+      return;
+    }
+    const nameQuery = nameKey(company);
+    const matched = items
+      .filter((row) => {
+        const bizOk = bizNo.length === 10 && row.bizNo === bizNo;
+        const nameOk = nameQuery.length >= 2 && nameKey(row.company) === nameQuery;
+        if (!bizOk && !nameOk) return false;
+        const digits = String(row.contact || "").replace(/[^0-9]/g, "");
+        return digits.endsWith(last4);
+      })
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+      .slice(0, 5);
+    if (matched.length === 0) {
+      res.status(404).json({
+        ok: false,
+        error:
+          "일치하는 신청 내역이 없습니다. 사업자등록번호(또는 업체명)와 신청할 때 적은 연락처 뒷 4자리를 다시 확인해 주세요.",
+      });
+      return;
+    }
+    options.event?.("bidding_lookup");
+    res.json({
+      ok: true,
+      count: matched.length,
+      disclaimer: RECOMMEND_DISCLAIMER_LONG,
+      items: matched.map((row) => ({
+        ref: row.id.slice(0, 8),
+        company: row.company,
+        contactMasked: maskContact(row.contact),
+        noticeName: row.noticeName,
+        noticeNo: row.noticeNo,
+        createdAt: row.createdAt,
+        status: row.status,
+        settleStatus: row.settleStatus,
+        feeTotal: row.feeTotal,
+        deposit10: row.deposit10,
+        balance90: row.balance90,
+        depositConfirmedAt: row.depositConfirmedAt,
+        refundedAt: row.refundedAt,
+        settledAt: row.settledAt,
+        recommendedPrice: row.recommendedPrice,
+        recommendedNote: row.recommendedNote,
+        recommendedUpdatedAt: row.recommendedUpdatedAt,
+      })),
     });
   });
 
@@ -521,6 +643,23 @@ export function registerBiddingApplications(
     }
     if (status) row.status = status as BiddingStatus;
     if (typeof req.body?.adminMemo === "string") row.adminMemo = clean(req.body.adminMemo, 600);
+    // 추천 예상가·분석 메모 저장(사장님이 입력 → 신청자 조회·문자 전달에 쓰인다)
+    const wantsPrice = req.body?.recommendedPrice !== undefined && req.body?.recommendedPrice !== null;
+    const wantsNote = typeof req.body?.recommendedNote === "string";
+    if (wantsPrice) {
+      const digits = String(req.body.recommendedPrice).replace(/[^0-9]/g, "");
+      const price = digits ? Number(digits) : 0;
+      if (!Number.isFinite(price) || price < 0 || price > 1_000_000_000_000) {
+        res.status(400).json({ ok: false, error: "추천 예상가는 원 단위 숫자로 적어 주세요. (비우면 삭제)" });
+        return;
+      }
+      row.recommendedPrice = Math.round(price);
+    }
+    if (wantsNote) row.recommendedNote = clean(req.body.recommendedNote, 600);
+    if (wantsPrice || wantsNote) {
+      row.recommendedUpdatedAt = new Date().toISOString();
+      options.event?.("bidding_recommend_save");
+    }
     let block: BlockedCompany | undefined;
     if (settleStatus === "90% 미납 · 차단") {
       block = blockCompany(row, clean(req.body?.reason, 200) || "낙찰 후 잔금 90% 미납");
@@ -620,19 +759,41 @@ export function registerBiddingApplications(
 
   // ── 나라장터 개찰결과(낙찰정보) 조회 ─────────────────────────
   // 입찰공고번호로 나라장터 낙찰정보서비스(ScsbidInfoService)를 조회해
-  // 최종낙찰 업체와 신청 업체를 대조한다. 인증키에 이 서비스 활용신청이 없으면
-  // 오류로 멈추지 않고 '활용신청 필요' 안내와 직접 확인 링크를 돌려준다.
-  const RESULT_ENDPOINTS: Array<{ biz: "cnstwk" | "servc" | "thng"; op: string }> = [
+  // 최종낙찰 업체·낙찰금액과 신청 업체를 대조한다.
+  //
+  // 2026-12-12 실측(handoffs/🔑-공공데이터포털-낙찰정보-활용신청/낙찰정보API-진단메모.md):
+  //  - inqryBgnDt·inqryEndDt(최대 7일 창)가 없으면 resultCode 08(필수값 입력 에러)
+  //  - 8일 이상 창은 07(입력범위값 초과)
+  //  - 성공 응답은 response.body.items 가 배열이다(items.item 아님)
+  //  - 오류는 nkoneps.com.response.ResponseError.header 로 온다
+  //  - bidNtceNo 필터는 서버가 무시하므로, 창 안을 페이지로 훑어 공고번호를 직접 대조
+  //  - numOfRows 상한 100, 개발계정 하루 1,000회
+  // 그래서 (1) 공고정보에서 개찰일을 먼저 얻고 (2) 최근 7일 창과 개찰일 기준 창을
+  // 공고번호가 나올 때까지 훑되 페이지 수와 하루 호출 수를 제한한다.
+  type BizKind = "cnstwk" | "servc" | "thng";
+  const RESULT_ENDPOINTS: Array<{ biz: BizKind; op: string }> = [
     { biz: "cnstwk", op: "getScsbidListSttusCnstwk" },
     { biz: "servc", op: "getScsbidListSttusServc" },
     { biz: "thng", op: "getScsbidListSttusThng" },
   ];
+  const NOTICE_ENDPOINTS: Array<{ biz: BizKind; op: string }> = [
+    { biz: "cnstwk", op: "getBidPblancListInfoCnstwk02" },
+    { biz: "servc", op: "getBidPblancListInfoServc02" },
+    { biz: "thng", op: "getBidPblancListInfoThng02" },
+  ];
   const G2B_RESULT_BASE = "https://apis.data.go.kr/1230000/as/ScsbidInfoService";
+  const G2B_NOTICE_BASE = "https://apis.data.go.kr/1230000/ad/BidPublicInfoService02";
   const RESULT_LINKS = [
-    { label: "공공데이터포털 · 낙찰정보서비스 활용신청", url: "https://www.data.go.kr/data/15129397/openapi.do" },
+    { label: "공공데이터포털 · 낙찰정보서비스", url: "https://www.data.go.kr/data/15129397/openapi.do" },
     { label: "나라장터에서 공고번호로 직접 확인", url: "https://www.g2b.go.kr" },
   ];
   const resultCache = new Map<string, { at: number; payload: Record<string, unknown> }>();
+  const noticeCache = new Map<
+    string,
+    { at: number; biz: BizKind | null; opengYmd: string; name: string }
+  >();
+  /** 활용신청·권한 문제로 안내가 필요한 오류 코드 */
+  const APPROVAL_CODES = new Set(["12", "20", "30"]);
 
   const g2bKey = (): string =>
     String(process.env.G2B_API_KEY || process.env.DATA_GO_KR_SERVICE_KEY || process.env.BID_API_KEY || "").trim();
@@ -653,26 +814,253 @@ export function registerBiddingApplications(
     return "";
   };
 
-  type ResultEntry = { company: string; bizNo: string; amount: number; rank: string; openedAt: string };
+  /** 하루 호출 한도(개발계정 1,000회)를 넘지 않도록 센다. */
+  let callDay = "";
+  let callsToday = 0;
+  const CALL_BUDGET = 700;
+  const spendCall = () => {
+    const today = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+    if (callDay !== today) {
+      callDay = today;
+      callsToday = 0;
+    }
+    if (callsToday >= CALL_BUDGET) throw new Error("BUDGET");
+    callsToday += 1;
+  };
 
-  const parseG2bItems = (body: any): { items?: any[]; error?: { code: string; msg: string } } => {
-    const headerError = body?.OpenAPI_ServiceResponse?.cmmMsgHeader;
-    if (headerError) {
+  /** 한국시간 오늘(YYYYMMDD) */
+  const kstDay = (offsetDays = 0): string =>
+    new Date(Date.now() + 9 * 3600 * 1000 + offsetDays * 86400000).toISOString().slice(0, 10).replace(/-/g, "");
+
+  const ymdShift = (ymd: string, days: number): string => {
+    const dt = new Date(`${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}T00:00:00Z`);
+    dt.setUTCDate(dt.getUTCDate() + days);
+    return dt.toISOString().slice(0, 10).replace(/-/g, "");
+  };
+
+  /**
+   * 공공데이터포털 응답 본문을 {items, total} 또는 {code, msg}로 정리한다.
+   * items 배열/단일 객체, nkoneps.com.response.ResponseError, OpenAPI_ServiceResponse를 모두 처리한다.
+   */
+  const serviceBody = (body: any): { items: any[]; total: number } | { code: string; msg: string } => {
+    const errHeader = body?.["nkoneps.com.response.ResponseError"]?.header;
+    if (errHeader) {
+      return { code: String(errHeader.resultCode ?? ""), msg: String(errHeader.resultMsg ?? "오류") };
+    }
+    const legacy = body?.OpenAPI_ServiceResponse?.cmmMsgHeader;
+    if (legacy) {
       return {
-        error: {
-          code: String(headerError.returnReasonCode || headerError.resultCode || ""),
-          msg: String(headerError.errMsg || headerError.returnAuthMsg || "오류"),
-        },
+        code: String(legacy.returnReasonCode ?? legacy.resultCode ?? ""),
+        msg: String(legacy.errMsg ?? legacy.returnAuthMsg ?? "오류"),
       };
     }
     const header = body?.response?.header;
     const code = String(header?.resultCode ?? "");
     if (code && code !== "00" && code !== "0") {
-      return { error: { code, msg: String(header?.resultMsg || "오류") } };
+      return { code, msg: String(header?.resultMsg ?? "오류") };
     }
-    let items = body?.response?.body?.items?.item;
-    if (items && !Array.isArray(items)) items = [items];
-    return { items: Array.isArray(items) ? items : [] };
+    const raw = body?.response?.body?.items;
+    let items: any[] = [];
+    if (Array.isArray(raw)) items = raw;
+    else if (raw && typeof raw === "object") {
+      const inner = raw.item;
+      if (Array.isArray(inner)) items = inner;
+      else if (inner && typeof inner === "object") items = [inner];
+      else if (!("item" in raw)) items = [raw];
+    }
+    const total = Number(body?.response?.body?.totalCount);
+    return { items, total: Number.isFinite(total) && total > 0 ? total : items.length };
+  };
+
+  const fetchJson = async (url: string): Promise<any> => {
+    spendCall();
+    const upstream = await fetch(url, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(20000),
+    });
+    const text = await upstream.text();
+    try {
+      return JSON.parse(text);
+    } catch {
+      if (/SERVICE_KEY_IS_NOT_REGISTERED|SERVICE_ACCESS_DENIED|PERMISSION_DENIED|LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS/i.test(text)) {
+        return {
+          "nkoneps.com.response.ResponseError": {
+            header: { resultCode: "12", resultMsg: "인증키 권한(활용신청) 오류" },
+          },
+        };
+      }
+      return {
+        "nkoneps.com.response.ResponseError": {
+          header: { resultCode: "PARSE", resultMsg: "응답을 해석하지 못했습니다." },
+        },
+      };
+    }
+  };
+
+  /** 공고정보에서 개찰일시(YYYYMMDD)와 업무구분을 찾는다. 6시간 기억한다. */
+  const findNotice = async (
+    bidNtceNo: string,
+  ): Promise<{ biz: BizKind | null; opengYmd: string; name: string }> => {
+    const cached = noticeCache.get(bidNtceNo);
+    if (cached && Date.now() - cached.at < 6 * 60 * 60 * 1000) {
+      return { biz: cached.biz, opengYmd: cached.opengYmd, name: cached.name };
+    }
+    let found: { biz: BizKind | null; opengYmd: string; name: string } = {
+      biz: null,
+      opengYmd: "",
+      name: "",
+    };
+    for (const target of NOTICE_ENDPOINTS) {
+      const params = new URLSearchParams({
+        pageNo: "1",
+        numOfRows: "10",
+        type: "json",
+        inqryDiv: "2",
+        bidNtceNo,
+      });
+      try {
+        const body = await fetchJson(
+          `${G2B_NOTICE_BASE}/${target.op}?${params.toString()}&serviceKey=${keyParamOf(g2bKey())}`,
+        );
+        const parsed = serviceBody(body);
+        if ("code" in parsed) continue;
+        const row = parsed.items.find((it) => String(it?.bidNtceNo ?? "") === bidNtceNo);
+        if (row) {
+          const raw = pick(row, ["opengDt", "bidClseDt", "bidNtceDt"]);
+          const match = raw.match(/(\d{4})-(\d{2})-(\d{2})/);
+          found = {
+            biz: target.biz,
+            opengYmd: match ? `${match[1]}${match[2]}${match[3]}` : "",
+            name: pick(row, ["bidNtceNm"]),
+          };
+          break;
+        }
+      } catch (err) {
+        if ((err as Error)?.message === "BUDGET") break;
+      }
+    }
+    noticeCache.set(bidNtceNo, { at: Date.now(), ...found });
+    if (noticeCache.size > 500) noticeCache.delete(noticeCache.keys().next().value as string);
+    return found;
+  };
+
+  type ResultEntry = {
+    company: string;
+    bizNo: string;
+    amount: number;
+    rate: string;
+    rank: string;
+    openedAt: string;
+    name: string;
+    instt: string;
+    rgstDt: string;
+    finalDate: string;
+  };
+
+  const mapAwardRow = (row: any): ResultEntry => ({
+    company: pick(row, ["bidwinnrNm", "bidwinnrCorpNm", "winnrNm", "corpNm"]),
+    bizNo: bizDigits(pick(row, ["bidwinnrBizno", "bidwinnrBizNo", "winnrBizno", "bizno"])),
+    amount:
+      Number(
+        pick(row, ["sucsfbidAmt", "sucsfBidAmt", "sbidAmt", "bidAmt"]).replace(/[^0-9]/g, ""),
+      ) || 0,
+    rate: pick(row, ["sucsfbidRate", "sucsfBidRate", "bidRate"]),
+    rank: pick(row, ["rnk", "bidRnk", "opengRnk"]),
+    openedAt: pick(row, ["rlOpengDt", "opengDt", "bidOpengDt"]),
+    name: pick(row, ["bidNtceNm"]),
+    instt: pick(row, ["dminsttNm", "ntceInsttNm"]),
+    rgstDt: pick(row, ["rgstDt"]),
+    finalDate: pick(row, ["fnlSucsfDate"]),
+  });
+
+  /** 7일 창 하나를 페이지로 훑어 공고번호가 정확히 일치하는 행만 고른다. */
+  const CONCURRENCY = 8;
+  const PAGE_BUDGET = 120;
+  let pagesUsed = 0;
+
+  const scanWindow = async (
+    op: string,
+    from: string,
+    to: string,
+    bidNtceNo: string,
+    bidNtceOrd: string,
+    maxPages: number,
+  ): Promise<{
+    hits: ResultEntry[];
+    total: number;
+    scanned: number;
+    pages: number;
+    error?: { code: string; msg: string };
+  }> => {
+    const urlOf = (page: number) => {
+      const params = new URLSearchParams({
+        pageNo: String(page),
+        numOfRows: "100",
+        inqryDiv: "1",
+        inqryBgnDt: from,
+        inqryEndDt: to,
+        type: "json",
+      });
+      return `${G2B_RESULT_BASE}/${op}?${params.toString()}&serviceKey=${keyParamOf(g2bKey())}`;
+    };
+    const chase = (rows: any[]): ResultEntry[] =>
+      rows
+        .filter((row) => {
+          if (String(row?.bidNtceNo ?? "") !== bidNtceNo) return false;
+          if (!bidNtceOrd) return true;
+          const rowOrd = String(row?.bidNtceOrd ?? "").trim();
+          return !rowOrd || rowOrd === bidNtceOrd || Number(rowOrd) === Number(bidNtceOrd);
+        })
+        .map(mapAwardRow);
+
+    const firstBody = await fetchJson(urlOf(1));
+    pagesUsed += 1;
+    const first = serviceBody(firstBody);
+    if ("code" in first) {
+      return { hits: [], total: 0, scanned: 1, pages: 0, error: first };
+    }
+    const hits = chase(first.items);
+    const total = first.total;
+    const pageCount = Math.min(maxPages, Math.max(1, Math.ceil(total / 100)));
+    let scanned = 1;
+    if (hits.length > 0) return { hits, total, scanned, pages: pageCount };
+
+    for (let start = 2; start <= pageCount; start += CONCURRENCY) {
+      if (pagesUsed >= PAGE_BUDGET) {
+        throw new Error("SCAN_LIMIT");
+      }
+      const batch: number[] = [];
+      for (let page = start; page < start + CONCURRENCY && page <= pageCount; page += 1) {
+        if (pagesUsed + batch.length >= PAGE_BUDGET) break;
+        batch.push(page);
+      }
+      if (batch.length === 0) throw new Error("SCAN_LIMIT");
+      const results = await Promise.all(
+        batch.map((page) =>
+          fetchJson(urlOf(page))
+            .then(serviceBody)
+            .catch((err) => {
+              if ((err as Error)?.message === "BUDGET") {
+                return { code: "BUDGET", msg: "일일 호출 한도" };
+              }
+              return { code: "NET", msg: String((err as Error)?.message || err) };
+            }),
+        ),
+      );
+      pagesUsed += batch.length;
+      scanned += batch.length;
+      let error: { code: string; msg: string } | null = null;
+      for (const result of results) {
+        if ("code" in result) {
+          error = error || result;
+          continue;
+        }
+        hits.push(...chase(result.items));
+      }
+      if (hits.length > 0) return { hits, total, scanned, pages: pageCount };
+      if (error?.code === "BUDGET") throw new Error("BUDGET");
+    }
+    return { hits, total, scanned, pages: pageCount };
   };
 
   app.get("/api/admin/bidding-result", options.requireAdmin, async (req: Request, res: Response) => {
@@ -697,99 +1085,140 @@ export function registerBiddingApplications(
       return;
     }
 
-    const cacheKey = `${bidNtceNo}|${bidNtceOrd}`;
+    // 대조 결과는 신청 업체에 따라 달라지므로 업체·사업자번호까지 키에 넣는다.
+    const cacheKey = `${bidNtceNo}|${bidNtceOrd}|${normCompany(company)}|${bizNo}`;
     const cached = resultCache.get(cacheKey);
     if (cached && Date.now() - cached.at < 3 * 60 * 1000) {
       res.json(cached.payload);
       return;
     }
 
-    let needApproval = false;
-    let apiError = "";
+    const notice = await findNotice(bidNtceNo);
+    const todayYmd = kstDay(0);
+    const windows: Array<{ from: string; to: string; label: string }> = [];
+    const pushWindow = (startYmd: string, endYmd: string, label: string) => {
+      const from = startYmd > todayYmd ? todayYmd : startYmd;
+      const to = endYmd > todayYmd ? todayYmd : endYmd;
+      if (!from || !to || from > to) return;
+      if (windows.some((w) => w.from === from && w.to === to)) return;
+      windows.push({ from, to, label });
+    };
+    // 개찰일이 최근 7일 안이면 최근 창을 먼저, 오래됐으면 개찰일 기준 창을 먼저 본다.
+    // (낙찰정보는 개찰 뒤 며칠 지나 등록되는 경우가 많아 호출을 아낄 수 있다)
+    const daysSinceOpen = notice.opengYmd
+      ? Math.round(
+          (new Date(`${todayYmd.slice(0, 4)}-${todayYmd.slice(4, 6)}-${todayYmd.slice(6, 8)}T00:00:00Z`).getTime() -
+            new Date(
+              `${notice.opengYmd.slice(0, 4)}-${notice.opengYmd.slice(4, 6)}-${notice.opengYmd.slice(6, 8)}T00:00:00Z`,
+            ).getTime()) /
+            86400000,
+        )
+      : null;
+    if (notice.opengYmd && daysSinceOpen !== null && daysSinceOpen >= 7) {
+      pushWindow(notice.opengYmd, ymdShift(notice.opengYmd, 6), `개찰일(${notice.opengYmd})~+6일`);
+      pushWindow(ymdShift(notice.opengYmd, 7), ymdShift(notice.opengYmd, 13), `개찰일+7~+13일`);
+      pushWindow(ymdShift(todayYmd, -6), todayYmd, "최근 7일");
+    } else {
+      // 개찰 직후 결과가 등록되는 경우가 가장 많아 최근 7일을 먼저 본다.
+      pushWindow(ymdShift(todayYmd, -6), todayYmd, "최근 7일");
+      if (notice.opengYmd) {
+        pushWindow(notice.opengYmd, ymdShift(notice.opengYmd, 6), `개찰일(${notice.opengYmd})~+6일`);
+        pushWindow(ymdShift(notice.opengYmd, 7), ymdShift(notice.opengYmd, 13), `개찰일+7~+13일`);
+      }
+    }
+
+    const ops = notice.biz
+      ? RESULT_ENDPOINTS.filter((target) => target.biz === notice.biz)
+      : RESULT_ENDPOINTS;
+
     let entries: ResultEntry[] = [];
-    for (const target of RESULT_ENDPOINTS) {
-      const params = new URLSearchParams({
-        pageNo: "1",
-        numOfRows: "20",
-        inqryDiv: "1",
-        type: "json",
-        bidNtceNo,
-      });
-      const url = `${G2B_RESULT_BASE}/${target.op}?${params.toString()}&serviceKey=${keyParamOf(key)}`;
-      try {
-        const upstream = await fetch(url, {
-          headers: { Accept: "application/json" },
-          signal: AbortSignal.timeout(20000),
-        });
-        const text = await upstream.text();
-        let body: any = null;
+    let apiError = "";
+    let needApproval = false;
+    let scannedPages = 0;
+    let totalSeen = 0;
+    let stopped = "";
+
+    outer: for (const win of windows) {
+      for (const target of ops) {
         try {
-          body = JSON.parse(text);
-        } catch {
-          // XML로 오는 오류 응답은 키워드로만 판별한다.
-          if (/SERVICE_KEY_IS_NOT_REGISTERED|SERVICE_ACCESS_DENIED|PERMISSION_DENIED/i.test(text)) needApproval = true;
-          apiError = apiError || "낙찰정보 응답을 해석하지 못했습니다.";
-          if (needApproval) break;
-          continue;
-        }
-        const parsed = parseG2bItems(body);
-        if (parsed.error) {
-          apiError = `${parsed.error.code} ${parsed.error.msg}`.trim();
-          if (["30", "20", "12"].includes(parsed.error.code)) {
-            needApproval = true;
-            break;
+          const out = await scanWindow(
+            target.op,
+            `${win.from}0000`,
+            `${win.to}2359`,
+            bidNtceNo,
+            bidNtceOrd,
+            notice.biz ? 34 : 12,
+          );
+          scannedPages += out.scanned;
+          if (out.error) {
+            apiError = `${out.error.code} ${out.error.msg}`.trim();
+            if (APPROVAL_CODES.has(out.error.code)) {
+              needApproval = true;
+              break outer;
+            }
+            if (out.error.code === "22" || out.error.code === "23") {
+              apiError = "일일 호출 한도를 초과했습니다. 내일 다시 시도해 주세요.";
+              break outer;
+            }
+            continue;
           }
-          continue;
+          totalSeen = Math.max(totalSeen, out.total);
+          if (out.hits.length > 0) {
+            entries = out.hits;
+            break outer;
+          }
+        } catch (err) {
+          const msg = String((err as Error)?.message || err);
+          if (msg === "BUDGET") {
+            stopped = "오늘 낙찰정보 조회 호출 한도에 가까워 일부 기간만 확인했습니다.";
+            apiError = apiError || stopped;
+            break outer;
+          }
+          if (msg === "SCAN_LIMIT") {
+            stopped = "조회 범위가 넓어 일부 기간만 확인했습니다.";
+            break outer;
+          }
+          apiError = apiError || msg;
         }
-        const rows = (parsed.items || []).filter((row) => {
-          const no = pick(row, ["bidNtceNo", "bidNtceNo"]) || bidNtceNo;
-          return !no || String(no) === bidNtceNo;
-        });
-        const mapped: ResultEntry[] = rows.map((row) => ({
-          company: pick(row, ["bidwinnrNm", "bidwinnrCorpNm", "winnrNm", "corpNm"]),
-          bizNo: bizDigits(pick(row, ["bidwinnrBizno", "bidwinnrBizNo", "winnrBizno", "bizno"])),
-          amount: Number(pick(row, ["sucsfbidAmt", "sucsfBidAmt", "sbidAmt", "bidAmt"]).replace(/[^0-9]/g, "")) || 0,
-          rank: pick(row, ["rnk", "bidRnk", "opengRnk"]),
-          openedAt: pick(row, ["rlOpengDt", "opengDt", "bidOpengDt"]),
-        }));
-        if (mapped.length > 0) {
-          entries = mapped;
-          break;
-        }
-      } catch (err) {
-        apiError = (err as Error)?.message || String(err);
       }
     }
 
     const links = RESULT_LINKS;
+    const noticeInfo = { no: bidNtceNo, ord: bidNtceOrd, name: notice.name, opengYmd: notice.opengYmd };
+    const searched = { windows: windows.length, pages: scannedPages };
     let payload: Record<string, unknown>;
     if (needApproval) {
       payload = {
         ok: true,
         status: "need-approval",
         message:
-          "낙찰정보 API(조달청_나라장터 낙찰정보서비스) 추가 활용신청이 필요합니다. 공공데이터포털에서 활용신청(자동승인)하면 이 버튼으로 바로 개찰결과가 조회됩니다.",
+          "낙찰정보 API(조달청_나라장터 낙찰정보서비스) 활용신청·권한을 확인해 주세요. 공공데이터포털에서 승인되면 이 버튼으로 바로 개찰결과가 조회됩니다.",
         detail: apiError,
-        notice: { no: bidNtceNo, ord: bidNtceOrd },
+        notice: noticeInfo,
+        searched,
         links,
       };
     } else if (entries.length === 0) {
       payload = {
         ok: true,
-        status: apiError ? "error" : "no-result",
-        message: apiError
-          ? `낙찰정보를 불러오지 못했습니다. (${apiError})`
-          : "아직 개찰 전이거나 낙찰정보가 없습니다. 개찰이 끝난 뒤 다시 눌러 확인해 주세요.",
-        notice: { no: bidNtceNo, ord: bidNtceOrd },
+        status: apiError && !stopped ? "error" : "no-result",
+        message:
+          apiError && !stopped
+            ? `낙찰정보를 불러오지 못했습니다. (${apiError})`
+            : `개찰 결과가 아직 등록되지 않았거나 조회 기간에서 공고번호를 찾지 못했습니다.${
+                stopped ? ` ${stopped}` : ""
+              } 개찰 직후에는 나라장터 등록까지 며칠 걸릴 수 있으니, 조금 뒤 다시 눌러 확인해 주세요.`,
+        notice: noticeInfo,
+        searched,
         links,
       };
     } else {
-      // 최종낙찰(1순위) 업체를 골라 신청 업체와 대조한다.
+      // 낙찰정보 행은 낙찰 건마다 한 줄이다. 순위가 있으면 1순위를 최종낙찰로 본다.
       const sorted = [...entries].sort((a, b) => (Number(a.rank) || 99) - (Number(b.rank) || 99));
       const winner = sorted.find((row) => row.company) || sorted[0];
       const winnerName = normCompany(winner.company);
       const applicantName = normCompany(company);
-      const sameBizNo = Boolean(bizNo) && winner.bizNo === bizNo;
+      const sameBizNo = Boolean(bizNo) && Boolean(winner.bizNo) && winner.bizNo === bizNo;
       const sameName =
         Boolean(winnerName) &&
         Boolean(applicantName) &&
@@ -803,16 +1232,20 @@ export function registerBiddingApplications(
           sameBizNo || sameName
             ? `당첨(낙찰 일치) — 최종낙찰 업체 ${winner.company}`
             : `탈락(타업체 낙찰) — 최종낙찰 업체 ${winner.company || "확인 불가"}`,
-        notice: { no: bidNtceNo, ord: bidNtceOrd },
+        notice: noticeInfo,
         applicant: { company, bizNo },
         winner,
         entries: sorted.slice(0, 5),
+        searched,
         links,
       };
     }
-    // 활용신청 필요·오류는 짧게, 정상 결과는 3분간 기억해 호출 한도를 아낀다.
-    resultCache.set(cacheKey, { at: Date.now(), payload });
-    if (resultCache.size > 300) resultCache.delete(resultCache.keys().next().value as string);
+    // 정상 결과는 3분간 기억해 호출 한도를 아낀다. 오류는 캐시하지 않는다.
+    const payloadStatus = String(payload.status ?? "");
+    if (payloadStatus !== "error") {
+      resultCache.set(cacheKey, { at: Date.now(), payload });
+      if (resultCache.size > 300) resultCache.delete(resultCache.keys().next().value as string);
+    }
     res.json(payload);
   });
 

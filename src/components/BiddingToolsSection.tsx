@@ -12,6 +12,9 @@ import {
   resolveBidFee,
 } from '@/bid-fee';
 import {
+  RECOMMEND_DISCLAIMER_LONG,
+} from '@/recommend';
+import {
   AlertTriangle,
   Building2,
   Check,
@@ -28,6 +31,7 @@ import {
   MessageSquare,
   RefreshCw,
   ScanLine,
+  Search,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -353,6 +357,43 @@ const NoticeFeeLine = ({ price }: { price: number }) => {
   );
 };
 
+/** 신청자 본인 조회 결과 한 건 (서버가 본인 일치 건만 돌려준다) */
+type LookupItem = {
+  ref: string;
+  company: string;
+  contactMasked: string;
+  noticeName: string;
+  noticeNo: string;
+  createdAt: string;
+  status: string;
+  settleStatus: string;
+  feeTotal: number;
+  deposit10: number;
+  balance90: number;
+  depositConfirmedAt: string;
+  refundedAt: string;
+  settledAt: string;
+  recommendedPrice: number;
+  recommendedNote: string;
+  recommendedUpdatedAt: string;
+};
+
+/** 정산 상태 색상 */
+const settleToneClass = (status: string) => {
+  switch (status) {
+    case '예치금 10% 확인':
+      return 'border-[#059669]/40 bg-[#D1FAE5] text-[#064E3B]';
+    case '미낙찰 · 환불 완료':
+      return 'border-[#2563EB]/30 bg-[#DBEAFE] text-[#1E3A8A]';
+    case '낙찰 · 잔금 90% 완납':
+      return 'border-[#7C3AED]/30 bg-[#EDE9FE] text-[#4C1D95]';
+    case '90% 미납 · 차단':
+      return 'border-[#BE123C]/40 bg-[#FECDD3] text-[#9F1239]';
+    default:
+      return 'border-[#D8CFC0] bg-[#F3EEE3] text-[#5B554C]';
+  }
+};
+
 export default function BiddingToolsSection({
   quoteTotal,
   quoteDirectCost,
@@ -402,6 +443,14 @@ export default function BiddingToolsSection({
   const [serverKeyReady, setServerKeyReady] = useState<boolean>(false);
   const [keyChecked, setKeyChecked] = useState<boolean>(false);
   const autoRanRef = useRef<boolean>(false);
+
+  /** 내 신청 · 추천 예상가 조회 창 */
+  const [lookupOpen, setLookupOpen] = useState<boolean>(false);
+  const [lookupForm, setLookupForm] = useState({ bizNo: '', company: '', last4: '' });
+  const [lookupBusy, setLookupBusy] = useState<boolean>(false);
+  const [lookupError, setLookupError] = useState<string>('');
+  const [lookupRows, setLookupRows] = useState<LookupItem[] | null>(null);
+  const [lookupDisclaimer, setLookupDisclaimer] = useState<string>(RECOMMEND_DISCLAIMER_LONG);
 
   useEffect(() => {
     try {
@@ -576,6 +625,64 @@ export default function BiddingToolsSection({
     setApplyDoneId('');
     setApplyDoneFee(null);
     setApplyOpen(true);
+  };
+
+  /** 내 신청·추천 예상가 조회 창을 연다(입력값은 남겨 두고 결과만 지운다). */
+  const openLookup = () => {
+    setLookupOpen(true);
+    setLookupError('');
+    setLookupRows(null);
+  };
+
+  /** 사업자등록번호(또는 업체명) + 연락처 뒤 4자리로 본인 신청을 조회한다. */
+  const submitLookup = async () => {
+    if (lookupBusy) return;
+    const bizNoDigits = lookupForm.bizNo.replace(/[^0-9]/g, '');
+    const last4 = lookupForm.last4.replace(/[^0-9]/g, '').slice(0, 4);
+    if (bizNoDigits.length !== 10 && lookupForm.company.trim().length < 2) {
+      setLookupError('사업자등록번호(숫자 10자리) 또는 업체명 중 하나를 정확히 적어 주세요.');
+      return;
+    }
+    if (last4.length !== 4) {
+      setLookupError('신청할 때 적은 연락처 뒷 4자리를 숫자로 적어 주세요.');
+      return;
+    }
+    setLookupBusy(true);
+    setLookupError('');
+    try {
+      const response = await fetch('/api/bidding/lookup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        signal: AbortSignal.timeout(20000),
+        body: JSON.stringify({
+          bizNo: bizNoDigits,
+          company: lookupForm.company.trim(),
+          contactLast4: last4,
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        items?: LookupItem[];
+        disclaimer?: string;
+        error?: string;
+      };
+      if (!response.ok || !data?.ok) {
+        setLookupRows([]);
+        setLookupError(
+          data?.error ||
+            '조회에 실패했습니다. 사업자등록번호와 연락처 뒷 4자리를 다시 확인해 주세요.',
+        );
+        return;
+      }
+      setLookupRows(Array.isArray(data.items) ? data.items : []);
+      if (data.disclaimer) setLookupDisclaimer(data.disclaimer);
+    } catch {
+      setLookupRows([]);
+      setLookupError('서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+    } finally {
+      setLookupBusy(false);
+    }
   };
 
   /** 선택한 공고의 추정가격으로 자동 계산한 참여금(예치금 10% · 잔금 90%) */
@@ -1116,6 +1223,14 @@ export default function BiddingToolsSection({
             <Building2 size={13} />
             업체 제휴 · 입찰 분석·투찰가 자문 상담 신청
           </button>
+          <button
+            type="button"
+            onClick={() => openLookup()}
+            className="mt-1 inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#059669]/40 bg-white px-3 py-2 text-[11px] font-bold text-[#064E3B] hover:bg-[#D1FAE5]"
+          >
+            <Search size={13} />
+            내 신청 · 추천 예상가 조회
+          </button>
         </div>
 
         {/* 오류 */}
@@ -1324,11 +1439,225 @@ export default function BiddingToolsSection({
           <Wallet size={14} />
           참여금 안내 · 입찰 자문 신청 (공고 없이도 가능)
         </button>
+        <button
+          type="button"
+          onClick={() => openLookup()}
+          className="mt-2 inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#059669]/50 bg-white px-3 py-2.5 text-xs font-extrabold text-[#064E3B] hover:bg-[#D1FAE5] sm:ml-2 sm:mt-0 sm:w-auto"
+        >
+          <Search size={14} />
+          내 신청 · 추천 예상가 조회
+        </button>
         <p className="mt-1.5 text-[10px] font-medium leading-relaxed text-[#44403C]">
           참여금 = 공고 {BID_FEE_RULE_TEXT} · 예치금 10% + 낙찰 시 잔금 90%. 공고를 고르지 않고 신청하면 기본
           약정금 {won(BID_FEE_DEFAULT)}원 기준입니다.
         </p>
       </div>
+
+      {/* ================= 5. 내 신청 · 추천 예상가 조회 창 ================= */}
+      {lookupOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="bidding-lookup-title"
+        >
+          <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-[#FAF8F5] p-4 text-[#1C1917] shadow-2xl sm:rounded-3xl sm:p-6">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-widest text-[#059669]">
+                  MY APPLICATION
+                </p>
+                <h3 id="bidding-lookup-title" className="mt-1 text-base font-extrabold">
+                  내 신청 · 추천 예상가 조회
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLookupOpen(false)}
+                className="rounded-lg border border-[#D8CFC0] bg-[#EFE9DC] p-1.5 text-[#302B26]"
+                aria-label="조회 창 닫기"
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            <p className="mt-2 rounded-xl border border-[#059669]/30 bg-[#D1FAE5]/60 px-3 py-2 text-[10.5px] font-medium leading-relaxed text-[#064E3B]">
+              신청할 때 적은 사업자등록번호(또는 업체명)와 연락처 뒷 4자리를 넣으면 본인 신청의
+              정산 상태와 사장님이 분석한 추천 예상가를 볼 수 있습니다. 다른 업체 신청 내역은
+              보이지 않습니다.
+            </p>
+
+            <div className="mt-3 flex flex-col gap-2">
+              <label className="flex flex-col gap-1">
+                <span className="text-[10.5px] font-bold text-[#302B26]">사업자등록번호 (숫자 10자리)</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={lookupForm.bizNo}
+                  onChange={(e) =>
+                    setLookupForm((prev) => ({ ...prev, bizNo: formatBizNo(e.target.value) }))
+                  }
+                  placeholder="예: 123-45-67890"
+                  className="w-full rounded-xl border border-[#D8CFC0] bg-white px-3 py-2.5 text-sm font-semibold tabular-nums outline-none focus:ring-2 focus:ring-[#059669]/40"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[10.5px] font-bold text-[#302B26]">
+                  또는 업체명
+                </span>
+                <input
+                  type="text"
+                  value={lookupForm.company}
+                  onChange={(e) => setLookupForm((prev) => ({ ...prev, company: e.target.value }))}
+                  placeholder="예: ○○종합건설"
+                  className="w-full rounded-xl border border-[#D8CFC0] bg-white px-3 py-2.5 text-sm font-semibold outline-none focus:ring-2 focus:ring-[#059669]/40"
+                />
+                <span className="text-[9.5px] font-medium text-[#8A8378]">
+                  사업자등록번호와 업체명 중 하나만 적어도 됩니다. 둘 다 적으면 사업자등록번호로
+                  확인합니다.
+                </span>
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[10.5px] font-bold text-[#302B26]">연락처 뒷 4자리 *</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={lookupForm.last4}
+                  onChange={(e) =>
+                    setLookupForm((prev) => ({
+                      ...prev,
+                      last4: e.target.value.replace(/[^0-9]/g, '').slice(0, 4),
+                    }))
+                  }
+                  placeholder="예: 5678"
+                  className="w-full rounded-xl border border-[#D8CFC0] bg-white px-3 py-2.5 text-sm font-extrabold tabular-nums tracking-[0.2em] outline-none focus:ring-2 focus:ring-[#059669]/40"
+                />
+              </label>
+
+              <button
+                type="button"
+                onClick={() => void submitLookup()}
+                disabled={lookupBusy}
+                className="mt-1 inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl bg-[#059669] px-4 py-2.5 text-sm font-extrabold text-white disabled:opacity-60"
+              >
+                {lookupBusy ? <Loader2 size={15} className="animate-spin" /> : <Search size={15} />}
+                {lookupBusy ? '조회 중…' : '내 신청 조회'}
+              </button>
+            </div>
+
+            {lookupError && (
+              <div className="mt-3 rounded-xl border border-[#BE123C]/40 bg-[#FECDD3]/50 px-3 py-2">
+                <p className="text-[11px] font-semibold leading-relaxed text-[#9F1239]">{lookupError}</p>
+              </div>
+            )}
+
+            {lookupRows && lookupRows.length > 0 && (
+              <div className="mt-3">
+                <p className="text-[11px] font-extrabold text-[#302B26]">
+                  조회된 신청 {lookupRows.length}건
+                </p>
+                {lookupRows.map((item) => (
+                  <div
+                    key={item.ref}
+                    className="mt-2.5 rounded-2xl border border-[#D8CFC0] bg-white p-3.5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-1.5">
+                      <div className="min-w-0">
+                        <p className="text-[12px] font-bold leading-snug">
+                          {item.noticeName || '공고를 고르지 않은 신청'}
+                        </p>
+                        <p className="mt-0.5 text-[10.5px] font-medium text-[#6B6459]">
+                          {item.company} · {item.contactMasked}
+                        </p>
+                        <p className="mt-0.5 text-[10px] font-medium text-[#8A8378]">
+                          공고번호 {item.noticeNo || '-'} · 접수{' '}
+                          {new Date(item.createdAt).toLocaleDateString('ko-KR')}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-md border px-2 py-0.5 text-[10.5px] font-extrabold ${settleToneClass(
+                          item.settleStatus,
+                        )}`}
+                      >
+                        {item.settleStatus}
+                      </span>
+                    </div>
+
+                    <div className="mt-2 grid grid-cols-3 gap-1.5 text-center">
+                      <div className="rounded-lg border border-[#EFE8DA] bg-[#FBFAF7] px-1 py-1.5">
+                        <p className="text-[9px] font-bold text-[#6B6459]">참여 약정금</p>
+                        <p className="text-[11px] font-extrabold tabular-nums">{won(item.feeTotal)}원</p>
+                      </div>
+                      <div className="rounded-lg border border-[#059669]/30 bg-[#D1FAE5]/60 px-1 py-1.5">
+                        <p className="text-[9px] font-bold text-[#064E3B]">예치금 10%</p>
+                        <p className="text-[11px] font-extrabold tabular-nums text-[#064E3B]">
+                          {won(item.deposit10)}원
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-[#EFE8DA] bg-[#FBFAF7] px-1 py-1.5">
+                        <p className="text-[9px] font-bold text-[#6B6459]">잔금 90%</p>
+                        <p className="text-[11px] font-extrabold tabular-nums">{won(item.balance90)}원</p>
+                      </div>
+                    </div>
+
+                    {item.depositConfirmedAt || item.refundedAt || item.settledAt ? (
+                      <p className="mt-1.5 text-[9.5px] font-medium text-[#6B6459]">
+                        {item.depositConfirmedAt
+                          ? `예치금 확인 ${new Date(item.depositConfirmedAt).toLocaleDateString('ko-KR')}`
+                          : ''}
+                        {item.refundedAt
+                          ? ` · 환불 ${new Date(item.refundedAt).toLocaleDateString('ko-KR')}`
+                          : ''}
+                        {item.settledAt
+                          ? ` · 완납 ${new Date(item.settledAt).toLocaleDateString('ko-KR')}`
+                          : ''}
+                      </p>
+                    ) : null}
+
+                    <div className="mt-2 rounded-xl border border-[#059669]/40 bg-[#F0FDF4] p-3">
+                      <p className="text-[10.5px] font-extrabold text-[#064E3B]">
+                        🎯 추천 예상가 (관리자 분석)
+                      </p>
+                      {item.recommendedPrice > 0 ? (
+                        <>
+                          <p className="mt-0.5 text-xl font-extrabold tabular-nums text-[#064E3B]">
+                            {won(item.recommendedPrice)}원
+                          </p>
+                          {item.recommendedNote ? (
+                            <p className="mt-1 whitespace-pre-wrap text-[11px] font-medium leading-relaxed text-[#302B26]">
+                              {item.recommendedNote}
+                            </p>
+                          ) : null}
+                          {item.recommendedUpdatedAt ? (
+                            <p className="mt-1 text-[9.5px] font-medium text-[#047857]">
+                              분석 등록 {new Date(item.recommendedUpdatedAt).toLocaleString('ko-KR', { hour12: false })}
+                            </p>
+                          ) : null}
+                        </>
+                      ) : (
+                        <p className="mt-0.5 text-[11px] font-medium leading-relaxed text-[#44403C]">
+                          아직 추천 예상가가 등록되지 않았습니다. 분석이 끝나면 적어 주신 연락처로
+                          안내드립니다.
+                        </p>
+                      )}
+                    </div>
+
+                    <p className="mt-2 rounded-lg border border-[#F59E0B]/45 bg-[#FEF3C7]/60 px-2.5 py-1.5 text-[9.5px] font-semibold leading-relaxed text-[#92400E]">
+                      {lookupDisclaimer}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <p className="mt-3 text-[9.5px] font-medium leading-relaxed text-[#8A8378]">
+              본인 확인을 위해 사업자등록번호(또는 업체명)와 연락처 뒷 4자리만 사용하며, 조회 결과는
+              화면에만 보이고 따로 저장하지 않습니다.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* ================= 5. 입찰 분석·자문 신청 창 ================= */}
       {applyOpen && (
