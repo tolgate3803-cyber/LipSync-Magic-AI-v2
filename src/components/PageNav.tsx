@@ -26,8 +26,8 @@ export function scrollPageToTop() {
 }
 
 const PAGES: { id: PageId; label: string }[] = [
-  { id: 'blueprint', label: '도면 3D 변환기' },
   { id: 'estimate', label: '스마트 견적 & 엑셀' },
+  { id: 'blueprint', label: '도면 3D 변환기' },
   { id: 'youtube', label: '유튜브 크리에이터 동영상' },
   { id: 'avatar', label: '아바타 실시간 브리핑' },
 ];
@@ -51,7 +51,7 @@ export default function PageNav({ activeTab, onChange }: PageNavProps) {
   };
 
   const goHome = () => {
-    onChange('blueprint');
+    onChange('estimate');
     requestAnimationFrame(() => {
       scrollPageToTop();
       setTimeout(scrollPageToTop, 60);

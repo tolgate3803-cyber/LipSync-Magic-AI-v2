@@ -163,15 +163,6 @@ const QUOTE_TEMPLATES = [
 
 export const APP_CATEGORIES = [
   {
-    id: 'blueprint' as const,
-    name: '도면 3D 변환기',
-    sub: '평면도·입면도·3D 조감도 변환',
-    badge: 'HOT',
-    icon: Home,
-    color: 'emerald',
-    accentColor: '#10b981'
-  },
-  {
     id: 'estimate' as const,
     name: '스마트 견적 & 엑셀',
     sub: '표준품셈 기준 물량산출',
@@ -179,6 +170,15 @@ export const APP_CATEGORIES = [
     icon: FileSpreadsheet,
     color: 'amber',
     accentColor: '#f59e0b'
+  },
+  {
+    id: 'blueprint' as const,
+    name: '도면 3D 변환기',
+    sub: '평면도·입면도·3D 조감도 변환',
+    badge: 'HOT',
+    icon: Home,
+    color: 'emerald',
+    accentColor: '#10b981'
   },
   {
     id: 'youtube' as const,
@@ -201,7 +201,7 @@ export const APP_CATEGORIES = [
 ];
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'avatar' | 'estimate' | 'youtube' | 'blueprint'>('blueprint');
+  const [activeTab, setActiveTab] = useState<'avatar' | 'estimate' | 'youtube' | 'blueprint'>('estimate');
   const [isMobileNavOpen, setIsMobileNavOpen] = useState<boolean>(false);
   const [estimateView, setEstimateView] = useState<'estimate' | 'bidding'>('estimate');
   
@@ -2965,6 +2965,9 @@ export default function App() {
             transition={{ duration: 0.25 }}
             className="w-full flex-1 flex flex-col max-w-4xl mx-auto gap-5 text-left"
           >
+            {/* Intro Video Card (첫 화면 고정) */}
+            <IntroVideoSection />
+
             {/* 🏛️ 견적 / 입찰 서브탭 */}
             <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[#D8CFC0] bg-[#E8E0D2] p-1.5">
               <button
@@ -5649,9 +5652,6 @@ export default function App() {
             transition={{ duration: 0.25 }}
             className="w-full flex-1 flex flex-col max-w-4xl mx-auto gap-6 text-[#1C1917]"
           >
-            {/* Intro Video Card */}
-            <IntroVideoSection />
-
             {/* 📖 1분 사용 가이드 */}
             <details className="bg-[#E8E0D2] rounded-2xl border border-[#D8CFC0] shadow-[0_6px_24px_rgba(15,23,42,0.10)] p-5 text-left" open>
               <summary className="cursor-pointer text-sm font-black text-[#1C1917] flex items-center justify-between gap-2">
