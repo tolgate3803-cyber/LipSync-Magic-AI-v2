@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 /**
  * 사장님 전용 방문·활동 통계 화면 (#admin)
@@ -149,6 +149,8 @@ export default function AdminDashboard({
   const [appStatuses, setAppStatuses] = useState<string[]>([]);
   const [blocks, setBlocks] = useState<BlockedCompany[]>([]);
   const [appsStorageError, setAppsStorageError] = useState("");
+  /** 서버가 막 켜졌을 때 목록이 잠시 비어 보이면 한 번 더 받아 온다. */
+  const appsRetryRef = useRef(0);
   const [appsError, setAppsError] = useState("");
   const [appsBusyId, setAppsBusyId] = useState("");
   const [memoDrafts, setMemoDrafts] = useState<Record<string, string>>({});
@@ -181,6 +183,14 @@ export default function AdminDashboard({
         setBlocks(Array.isArray(data.blocks) ? data.blocks : []);
         setAppsStorageError(data.storage?.state === "error" ? data.storage.lastError || "연결 오류" : "");
         setAppsError("");
+        const itemCount = Array.isArray(data.items) ? data.items.length : 0;
+        const blockCount = Array.isArray(data.blocks) ? data.blocks.length : 0;
+        if (itemCount === 0 && blockCount === 0 && appsRetryRef.current < 2) {
+          appsRetryRef.current += 1;
+          window.setTimeout(() => void loadApps(), 2500);
+        } else if (itemCount > 0 || blockCount > 0) {
+          appsRetryRef.current = 0;
+        }
       }
     } catch {
       setAppsError("신청 내역을 불러오지 못했습니다.");
@@ -227,6 +237,7 @@ export default function AdminDashboard({
     void loadApps();
     const timer = window.setInterval(() => {
       loadStats().catch(() => {});
+      loadApps().catch(() => {});
     }, 60000);
     return () => window.clearInterval(timer);
   }, [phase, loadStats, loadApps]);
