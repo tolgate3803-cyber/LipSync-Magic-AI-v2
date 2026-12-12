@@ -5189,7 +5189,7 @@ export default function App() {
               <div className="mt-3 rounded-2xl border border-[#D8CFC0] bg-[#F7F4EC] p-5 text-left">
                 <h4 className="text-sm font-black text-[#1C1917]">📊 등급별 평당 단가 비교</h4>
                 <p className="text-[11px] text-[#302B26] font-medium mt-1 leading-relaxed">
-                  연면적 {masterPyungArea * Math.max(1, masterFloorsAbove + masterFloorsBelow)}평 기준 예상치입니다. '기준 평당 단가'는 등급별 설계 기준값이며, 위 총 사업비(실시간 단가표 계산)와는 산출 기준이 다릅니다.
+                  연면적 {Math.round(masterPyungArea * Math.max(1, masterFloorsAbove + masterFloorsBelow))}평 기준 예상치입니다. '기준 평당 단가'는 등급별 설계 기준값이며, 위 총 사업비(실시간 단가표 계산)와는 산출 기준이 다릅니다.
                 </p>
                 <div className="overflow-x-auto mt-3">
                   <table className="w-full text-xs border-collapse">
