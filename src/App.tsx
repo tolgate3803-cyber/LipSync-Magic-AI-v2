@@ -2972,7 +2972,7 @@ export default function App() {
 
             {/* 🎬 숏폼 기획안 생성기 — 사장님 0원 마케팅 도구 (별도 페이지 /shorts) */}
             <a
-              href="/shorts"
+              href="/shorts.html"
               className="min-h-[44px] w-full rounded-xl border border-[#A3988B] bg-[#6E655D]/60 hover:bg-[#6E655D] px-3 py-2 text-[11px] font-bold text-[#FAF8F5] transition-colors cursor-pointer flex items-center justify-center gap-1.5 select-none no-underline"
             >
               <span>🎬</span>
@@ -6866,7 +6866,7 @@ export default function App() {
         <div className="text-[10px] text-[#5F574F] font-medium text-center leading-relaxed break-keep px-2">
           ※ 3D 건축 이미지 생성 시 입력하신 설계 요청 문구는 외부 AI 서비스(Google Gemini · Cloudflare Workers AI)로 전송·처리됩니다.
         </div>
-        <a href="/shorts" className="text-[10px] font-bold text-[#064E3B] underline hover:text-[#059669] transition-colors">
+        <a href="/shorts.html" className="text-[10px] font-bold text-[#064E3B] underline hover:text-[#059669] transition-colors">
           🎬 숏폼 기획안 생성기 (무료 마케팅 도구) 바로 가기
         </a>
       </footer>
