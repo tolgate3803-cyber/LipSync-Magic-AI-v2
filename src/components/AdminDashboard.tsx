@@ -239,7 +239,8 @@ const dateLabel = (iso: string) => {
 
 const weekday = (iso: string) => {
   const days = ["일", "월", "화", "수", "목", "금", "토"];
-  const dt = new Date(`${iso}T00:00:00+09:00`);
+  // 날짜 키(YYYY-MM-DD)의 요일 — UTC 자정으로 읽어 하루 밀리지 않게 합니다.
+  const dt = new Date(`${iso}T00:00:00Z`);
   return days[dt.getUTCDay()] ?? "";
 };
 
@@ -734,9 +735,15 @@ export default function AdminDashboard({
 
   const eventRows = useMemo(() => {
     const totals: Record<string, number> = stats?.eventTotals || {};
-    return Object.entries(totals)
-      .map(([key, count]) => ({ key, count, label: labelForEvent(key, eventLabels) }))
-      .sort((a, b) => b.count - a.count);
+    // 같은 한국어 이름으로 묶이는 기능(예: 견적 산출)은 한 줄로 합쳐서 보여 줍니다.
+    const byLabel = new Map<string, { key: string; label: string; count: number }>();
+    for (const [key, count] of Object.entries(totals)) {
+      const label = labelForEvent(key, eventLabels);
+      const prev = byLabel.get(label);
+      if (prev) prev.count += Number(count) || 0;
+      else byLabel.set(label, { key, label, count: Number(count) || 0 });
+    }
+    return Array.from(byLabel.values()).sort((a, b) => b.count - a.count);
   }, [stats, eventLabels]);
 
   const rowActivity = (events: Record<string, number>) =>
@@ -953,7 +960,7 @@ export default function AdminDashboard({
 
             <section className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
               <div className="rounded-2xl border border-[#E0D6C4] bg-[#FBF8F1] p-4">
-                <p className="text-[12.5px] font-bold text-[#6B6459]">오늘 손님 기능 이용</p>
+                <p className="text-[12.5px] font-bold text-[#6B6459]">오늘 손님 기능 이용 <span className="font-semibold text-[#8A8378]">(분리 전 포함)</span></p>
                 <p className="mt-1 text-2xl font-extrabold">{n(rowActivity(stats.today.events))}회</p>
               </div>
               <div className="rounded-2xl border border-[#E0D6C4] bg-[#FBF8F1] p-4">
