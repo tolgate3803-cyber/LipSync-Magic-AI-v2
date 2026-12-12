@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="ko" data-wide>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>숏폼 기획안 생성기 | 건축도면 자동설계</title>
+<meta name="description" content="업종·타깃·핵심 장점만 넣으면 숏폼 대본·장면, 광고주 촬영 가이드, 편집자 요청서까지 바로 만들어 주는 무료 숏폼 기획안 생성기입니다. 건축도면 자동설계(jip1)에서 무료로 쓰세요.">
+<meta name="theme-color" content="#302B26">
+<meta property="og:title" content="숏폼 기획안 생성기 | 건축도면 자동설계">
+<meta property="og:description" content="업종·타깃·핵심 장점만 넣으면 숏폼 대본·장면, 촬영 가이드, 편집자 요청서까지 30초 만에 완성. 무료.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://jip1.onrender.com/shorts">
+<meta property="og:image" content="https://jip1.onrender.com/og-banner.png">
+<link rel="icon" href="/favicon-32x32.png">
+<style>
+  :root {
+    --bg: #F7F4EC;
+    --surface: #FFFFFF;
+    --surface-2: #EFE9DC;
+    --ink: #1C1917;
+    --muted: #5F574F;
+    --line: #D8CFC0;
+    --accent: #059669;
+    --accent-soft: #D1FAE5;
+    --rec: #D93829;
+    --rec-soft: #FCEAE8;
+    --slate: #302B26;
+    --slate-ink: #FAF8F5;
+    --shadow: 0 2px 10px rgba(23, 25, 28, 0.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121417;
+      --surface: #1B1F24;
+      --surface-2: #242A31;
+      --ink: #F2F4F7;
+      --muted: #9BA3AE;
+      --line: #2E353E;
+      --accent: #34D399;
+      --accent-soft: rgba(52, 211, 153, 0.14);
+      --rec: #F87171;
+      --rec-soft: rgba(248, 113, 113, 0.14);
+      --slate: #0E1115;
+      --slate-ink: #F8FAFC;
+      --shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Pretendard", -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    padding-bottom: calc(28px + env(safe-area-inset-bottom));
+  }
+
+  /* Top Slate Header */
+  .slate-bar {
+    background: var(--slate);
+    color: var(--slate-ink);
+    padding: 16px 16px 14px;
+    border-bottom: 3px solid var(--accent);
+  }
+  .slate-top {
+    max-width: 1040px;
+    margin: 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .rec-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #EF4444;
+    box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.25);
+    flex-shrink: 0;
+  }
+  .brand h1 {
+    margin: 0;
+    font-family: "Do Hyeon", "Pretendard", sans-serif;
+    font-size: 21px;
+    font-weight: 400;
+    letter-spacing: 0.2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .slate-badge {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 11px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: rgba(255,255,255,0.1);
+    color: #E7E2D8;
+    flex-shrink: 0;
+  }
+  .slate-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .home-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 700;
+    text-decoration: none;
+    color: #FAF8F5;
+    background: #059669;
+    border: 1px solid #10B981;
+    border-radius: 8px;
+    padding: 6px 10px;
+    min-height: 32px;
+    white-space: nowrap;
+  }
+  .home-btn:hover { background: #047857; }
+  @media (max-width: 520px) {
+    .slate-badge { display: none; }
+  }
+  .copy-bar {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 8px;
+  }
+  .btn-sm.copied {
+    background: var(--accent);
+    color: #FFFFFF;
+    border-color: var(--accent);
+  }
+
+  /* Layout */
+  .wrap {
+    max-width: 1040px;
+    margin: 0 auto;
+    padding: 14px 14px 0;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  @media (min-width: 820px) {
+    .wrap {
+      grid-template-columns: 360px 1fr;
+      align-items: start;
+      padding: 18px 20px 0;
+      gap: 18px;
+    }
+  }
+  .col { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 14px;
+    box-shadow: var(--shadow);
+    min-width: 0;
+  }
+  .card-title {
+    margin: 0 0 10px;
+    font-size: 14px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  /* Preset Strip */
+  .preset-row {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    scrollbar-width: none;
+  }
+  .preset-row::-webkit-scrollbar { display: none; }
+  .chip {
+    border: 1px solid var(--line);
+    background: var(--surface-2);
+    color: var(--ink);
+    border-radius: 999px;
+    padding: 7px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .chip.active {
+    background: var(--accent);
+    color: #FFFFFF;
+    border-color: var(--accent);
+  }
+
+  /* Form */
+  .field { margin-bottom: 10px; }
+  .field label {
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    margin-bottom: 5px;
+  }
+  .field input, .field textarea, .field select {
+    width: 100%;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--ink);
+    border-radius: 10px;
+    padding: 10px 11px;
+    font-size: 14px;
+    font-family: inherit;
+  }
+  .field textarea { resize: vertical; min-height: 62px; }
+
+  .btn-primary {
+    width: 100%;
+    border: none;
+    border-radius: 11px;
+    padding: 12px 14px;
+    background: var(--accent);
+    color: #FFFFFF;
+    font-size: 15px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .btn-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .btn-sm {
+    border: 1px solid var(--line);
+    background: var(--surface-2);
+    color: var(--ink);
+    border-radius: 9px;
+    padding: 8px 11px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .btn-sm.accent {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: transparent;
+  }
+
+  /* Tabs inside Output */
+  .tabs {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+  }
+  .tab {
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--muted);
+    border-radius: 9px;
+    padding: 7px 11px;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .tab.active {
+    background: var(--ink);
+    color: var(--surface);
+    border-color: var(--ink);
+  }
+
+  /* Storyboard Blocks */
+  .hook-item {
+    background: var(--bg);
+    border-left: 3px solid var(--rec);
+    padding: 9px 11px;
+    border-radius: 0 9px 9px 0;
+    margin-bottom: 8px;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.45;
+  }
+  .scene {
+    display: grid;
+    grid-template-columns: 70px 1fr;
+    gap: 10px;
+    padding: 10px 0;
+    border-bottom: 1px dashed var(--line);
+  }
+  .scene:last-child { border-bottom: none; }
+  .tc {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border-radius: 7px;
+    padding: 5px 6px;
+    text-align: center;
+    height: fit-content;
+  }
+  .scene h4 { margin: 0 0 4px; font-size: 13.5px; }
+  .scene p { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--ink); }
+  .scene .cam {
+    margin-top: 5px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .guide-box {
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 11px 12px;
+    font-size: 13.5px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  /* Margin Calculator */
+  .calc-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .profit-pill {
+    margin-top: 8px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 700;
+    font-size: 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  /* Saved History */
+  .saved-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 10px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    margin-bottom: 7px;
+    background: var(--bg);
+  }
+  .saved-item-main {
+    min-width: 0;
+    cursor: pointer;
+    flex: 1;
+  }
+  .saved-item-main strong {
+    display: block;
+    font-size: 13.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .saved-item-main span {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .del-btn {
+    border: none;
+    background: var(--rec-soft);
+    color: var(--rec);
+    border-radius: 7px;
+    padding: 5px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: calc(22px + env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    background: var(--ink);
+    color: var(--surface);
+    padding: 9px 16px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s;
+    z-index: 50;
+  }
+  .toast.show { opacity: 1; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+
+<header class="slate-bar">
+  <div class="slate-top">
+    <div class="brand">
+      <span class="rec-dot"></span>
+      <h1>숏폼 기획안 생성기</h1>
+    </div>
+    <div class="slate-right">
+      <span class="slate-badge">0원 무자본 대행툴</span>
+      <a class="home-btn" href="/" aria-label="건축도면 자동설계 홈으로 돌아가기">🏠 jip1 홈</a>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <!-- LEFT: INPUT & TEMPLATES -->
+  <section class="col">
+    <div class="card">
+      <div class="card-title">1. 업종·템플릿 바로 고르기</div>
+      <div class="preset-row" id="presetRow"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">2. 기획안 조건 입력</div>
+      <div class="field">
+        <label>업종 / 브랜드명</label>
+        <input id="inBrand" type="text" placeholder="예: ojust.kr 사주 / 부천 OO치과">
+      </div>
+      <div class="field">
+        <label>타깃 손님 (누가 볼 영상인가요?)</label>
+        <input id="inTarget" type="text" placeholder="예: 2027년 신년운세가 궁금한 3050 직장인">
+      </div>
+      <div class="field">
+        <label>핵심 강점 / 전달할 메시지</label>
+        <textarea id="inPoint" placeholder="예: 회원가입·결제 없이 30초 만에 무료 정밀 사주 확인"></textarea>
+      </div>
+      <div class="field">
+        <label>참고 영상 링크 또는 메모 (선택)</label>
+        <input id="inRef" type="text" placeholder="예: https://youtube.com/shorts/... (조회수 잘 나온 영상)">
+      </div>
+      <div class="field">
+        <label>영상 길이</label>
+        <select id="inLen">
+          <option value="30">30초 (인스타 릴스·유튜브 쇼츠 추천)</option>
+          <option value="15">15초 (짧고 강한 홍보용)</option>
+          <option value="45">45초 (전문직·병원 설명형)</option>
+        </select>
+      </div>
+      <button class="btn-primary" id="btnGen">🎬 숏폼 기획안 바로 생성</button>
+    </div>
+
+    <div class="card">
+      <div class="card-title">3. 건당 마진 계산기 (선결제 주의)</div>
+      <div class="calc-grid">
+        <div class="field" style="margin:0">
+          <label>광고주 수주 금액(원)</label>
+          <input id="inPrice" type="number" value="150000" step="10000">
+        </div>
+        <div class="field" style="margin:0">
+          <label>외주 편집비(원)</label>
+          <input id="inCost" type="number" value="35000" step="5000">
+        </div>
+      </div>
+      <div class="profit-pill">
+        <span>예상 순수익 (1건당)</span>
+        <span id="outProfit">115,000원</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- RIGHT: GENERATED BRIEF -->
+  <section class="col">
+    <div class="card">
+      <div class="card-title">
+        <span>생성된 숏폼 기획안</span>
+        <div class="btn-row">
+          <button class="btn-sm accent" id="btnSave">💾 보관함에 저장</button>
+        </div>
+      </div>
+
+      <div class="tabs" id="tabBar">
+        <button class="tab active" data-tab="script">대본·장면</button>
+        <button class="tab" data-tab="shoot">광고주 촬영 가이드</button>
+        <button class="tab" data-tab="editor">편집자 요청서</button>
+        <button class="tab" data-tab="plain">전체 글 (복사용)</button>
+      </div>
+
+      <div id="paneScript">
+        <div class="copy-bar">
+          <button class="btn-sm accent" type="button" data-copy="script">📋 대본·장면 복사</button>
+        </div>
+        <div id="hooksBox"></div>
+        <div id="scenesBox"></div>
+      </div>
+      <div id="paneShoot" class="hidden">
+        <div class="copy-bar">
+          <button class="btn-sm accent" type="button" data-copy="shoot">📋 촬영 가이드 복사</button>
+        </div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">아래 네모를 길게 눌러 복사해서 광고주에게 보내세요.</div>
+        <div class="guide-box" id="shootBox"></div>
+      </div>
+      <div id="paneEditor" class="hidden">
+        <div class="copy-bar">
+          <button class="btn-sm accent" type="button" data-copy="editor">📋 편집 요청서 복사</button>
+        </div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">아래 네모를 길게 눌러 복사해서 편집자에게 보내세요.</div>
+        <div class="guide-box" id="editorBox"></div>
+      </div>
+      <div id="panePlain" class="hidden">
+        <div class="copy-bar">
+          <button class="btn-sm accent" type="button" data-copy="plain">📋 전체 글 복사</button>
+        </div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">아래 전체 글을 길게 눌러 한 번에 복사할 수 있어요.</div>
+        <div class="guide-box" id="plainBox"></div>
+      </div>
+
+      <div class="btn-row" style="margin-top:12px; padding-top:10px; border-top:1px solid var(--line);">
+        <button class="btn-sm accent" type="button" data-copy="all">📋 기획안 전체 한 번에 복사</button>
+        <a class="btn-sm" href="/" aria-label="건축도면 자동설계 홈으로 돌아가기">🏠 jip1 홈으로</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">저장된 기획안 보관함 (<span id="savedCount">0</span>)</div>
+      <div id="savedList"></div>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast">복사했어요!</div>
+
+<script>
+const PRESETS = [
+  {
+    id: 'ojust',
+    label: '🔮 ojust.kr 사주',
+    brand: 'ojust.kr (무료 AI 사주·2027 신년운세)',
+    target: '2027년 운세·재물운이 궁금한 3050 직장인·자영업자',
+    point: '회원가입·결제 없이 생년월일만 넣으면 30초 만에 무료 정밀 사주 확인',
+    ref: ''
+  },
+  {
+    id: 'jip1',
+    label: '🏗️ jip1 건축견적',
+    brand: '건축도면 자동설계 (jip1.onrender.com)',
+    target: '건축비·리모델링 견적과 나라장터 입찰이 필요한 건축주·시공사',
+    point: '평수만 넣으면 42개 공정 공사비와 엑셀 견적서·3D 입체 도면까지 무료 산출',
+    ref: ''
+  },
+  {
+    id: 'clinic',
+    label: '🏥 병원·치과',
+    brand: '동네 OO치과·한의원',
+    target: '과잉진료 걱정 없이 믿고 갈 병원을 찾는 3060 지역 주민',
+    point: '원장님이 직접 설명해 주는 진짜 치료 기준 3가지와 야간·주말 진료 안내',
+    ref: ''
+  },
+  {
+    id: 'food',
+    label: '🍲 식당·카페',
+    brand: '부천 OO맛집',
+    target: '주말 외식·점심 메뉴를 찾는 2040 동네 손님',
+    point: '매일 아침 직접 끓이는 육수와 1인분도 푸짐한 시그니처 메뉴 비주얼',
+    ref: ''
+  },
+  {
+    id: 'pro',
+    label: '⚖️ 변호사·세무사',
+    brand: 'OO 법률·세무 사무소',
+    target: '갑작스러운 분쟁·세금 문제로 막막한 소상공인·개인',
+    point: '처음 10분만 알아도 수백만 원 아끼는 핵심 체크리스트 3가지',
+    ref: ''
+  }
+];
+
+const SAVED_PREFIX = 'sf_saved_';
+let currentPlan = null;
+
+function showToast(msg, ms) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => t.classList.remove('show'), ms || 1800);
+}
+
+/* ---------- 복사 기능 (navigator.clipboard → execCommand → 선택 복사 안내) ---------- */
+function selectNodeContent(el) {
+  if (!el) return;
+  try {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  } catch (e) {}
+}
+
+function flashCopied(btn, label) {
+  if (!btn) return;
+  if (!btn.dataset.origText) btn.dataset.origText = btn.textContent;
+  btn.textContent = label || '✅ 복사했어요';
+  btn.classList.add('copied');
+  clearTimeout(btn._t);
+  btn._t = setTimeout(() => {
+    btn.textContent = btn.dataset.origText;
+    btn.classList.remove('copied');
+  }, 1900);
+}
+
+function buildScriptText() {
+  if (!currentPlan) return '';
+  return `[숏폼 대본·장면 · ${currentPlan.brand} (${currentPlan.len}초)]\n\n` +
+    currentPlan.hooks.map((h, i) => `후킹 ${i + 1}안: ${h}`).join('\n') + `\n\n` +
+    currentPlan.scenes.map(s => `[${s.tc}] ${s.title}\n${s.line}\n${s.cam}`).join('\n\n');
+}
+
+function getCopyPayload(kind) {
+  if (!currentPlan) return { text: '', el: null };
+  switch (kind) {
+    case 'script': return { text: buildScriptText(), el: document.getElementById('scenesBox') };
+    case 'shoot': return { text: currentPlan.shootGuide || '', el: document.getElementById('shootBox') };
+    case 'editor': return { text: currentPlan.editorBrief || '', el: document.getElementById('editorBox') };
+    case 'plain':
+    case 'all':
+    default:
+      return { text: document.getElementById('plainBox').textContent || '', el: document.getElementById('plainBox') };
+  }
+}
+
+async function copyText(text, btn, fallbackEl) {
+  if (!text || !text.trim()) {
+    showToast('아직 만들어진 기획안이 없어요. 위에서 조건을 넣고 생성해 주세요.', 2400);
+    return false;
+  }
+  let ok = false;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    }
+  } catch (e) { ok = false; }
+  if (!ok) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-1000px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, ta.value.length);
+      ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+    } catch (e) { ok = false; }
+  }
+  if (ok) {
+    flashCopied(btn, '✅ 복사했어요!');
+    showToast('복사했어요! 카톡·메모에 붙여넣기 하세요.', 2200);
+    return true;
+  }
+  // 브라우저가 자동 복사를 막는 경우: 내용을 선택해 주고 직접 복사하도록 안내
+  selectNodeContent(fallbackEl);
+  if (btn) flashCopied(btn, '👇 아래 내용을 직접 복사');
+  showToast('자동 복사가 막혔어요. 파랗게 선택된 내용을 길게 누르거나 Ctrl+C로 복사해 주세요.', 5000);
+  return false;
+}
+
+document.querySelectorAll('[data-copy]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const payload = getCopyPayload(btn.dataset.copy);
+    copyText(payload.text, btn, payload.el);
+  });
+});
+
+function buildPlan() {
+  const brand = document.getElementById('inBrand').value.trim() || '내 브랜드';
+  const target = document.getElementById('inTarget').value.trim() || '관심 있는 고객';
+  const point = document.getElementById('inPoint').value.trim() || '핵심 장점 1가지';
+  const ref = document.getElementById('inRef').value.trim();
+  const len = Number(document.getElementById('inLen').value) || 30;
+
+  const hooks = [
+    `아직도 비싸게 돈 내고 하시나요? "${brand}"는 다릅니다.`,
+    `${target}이라면 오늘 이 영상 30초만 꼭 보고 가세요.`,
+    `모르면 손해 보는 핵심 1가지, ${point.slice(0, 32)}...`
+  ];
+
+  const t1 = len === 15 ? '0~3초' : '0~4초';
+  const t2 = len === 15 ? '3~9초' : (len === 45 ? '4~22초' : '4~15초');
+  const t3 = len === 15 ? '9~13초' : (len === 45 ? '22~38초' : '15~25초');
+  const t4 = len === 15 ? '13~15초' : (len === 45 ? '38~45초' : '25~30초');
+
+  const scenes = [
+    {
+      tc: t1,
+      title: '시선 고정 (후킹)',
+      line: `"${hooks[0]}" — 손짓이나 결과 화면을 먼저 보여 주며 말문을 엽니다.`,
+      cam: '촬영: 세로 9:16 정면 바스트샷 · 밝은 곳 · 첫 단어 1초 안에 시작'
+    },
+    {
+      tc: t2,
+      title: '공감 · 문제 짚기',
+      line: `${target}분들이 가장 많이 겪는 불편함과 시간·비용 낭비를 한 문장으로 짚어 줍니다.`,
+      cam: '촬영: 실제 작업 화면이나 현장 B-roll 2컷(각 2초) 교차'
+    },
+    {
+      tc: t3,
+      title: '핵심 해결책 공개',
+      line: `${brand}의 핵심: ${point}. 실제로 어떻게 쓰는지 화면/결과물을 큼직하게 보여 줍니다.`,
+      cam: '촬영: 스마트폰 화면 녹화 또는 제품 클로즈업'
+    },
+    {
+      tc: t4,
+      title: '행동 유도 (CTA)',
+      line: `"프로필 링크 또는 댓글에서 바로 무료로 확인해 보세요!"라고 또박또박 마무리합니다.`,
+      cam: '촬영: 웃으며 손가락으로 아래(댓글/링크) 가리키기'
+    }
+  ];
+
+  const shootGuide = `[광고주 촬영 가이드 · ${brand}]
+1. 휴대폰 설정: 세로 모드(9:16), 1080p 60fps(또는 기본 고화질)
+2. 조명·소리: 창가나 밝은 실내에서 촬영, 조용한 방에서 마이크 가깝게
+3. 찍어야 할 컷 (총 5~10분 소요):
+   - 컷1 (오프닝): 카메라 보고 "${hooks[0]}" 2번 말하기
+   - 컷2 (본문): "${point}" 설명하는 모습 15초 내외
+   - 컷3 (자료컷): 실제 서비스 화면 녹화나 매장/현장 5초 영상 3개
+   - 컷4 (마무리): "지금 바로 확인해 보세요" 인사 컷
+4. 찍은 원본은 편집 없이 그대로 카카오톡/구글드라이브로 보내 주세요.${ref ? `\n\n※ 참고 레퍼런스: ${ref}` : ''}`;
+
+  const editorBrief = `[외주 편집자 작업 요청서 · ${brand}]
+- 납품 규격: 1080×1920 (세로 9:16 MP4), 길이 약 ${len}초
+- 상단 고정 제목 자막: "${brand}" (노란색·흰색 고딕 볼드)
+- 오프닝 3초: 빠른 컷 전환 + 효과음(팝/후킹음) + 큰 자막 강조
+- 본문 자막: 말하는 속도 맞춰 한 줄씩 깔끔하게(무음 구간 전부 컷 편집)
+- 배경음악: 저작권 없는 밝은/신뢰감 있는 BGM (목소리 100%, BGM 15%)
+- 수정 요청: 초안 전달 후 1~2회 자막·컷 미세 조정 포함 희망
+${ref ? `- 참고 톤앤매너 링크: ${ref}` : ''}`;
+
+  currentPlan = { brand, target, point, ref, len, hooks, scenes, shootGuide, editorBrief, createdAt: new Date().toISOString().slice(0, 16).replace('T', ' ') };
+  renderPlan();
+}
+
+function renderPlan() {
+  if (!currentPlan) return;
+  document.getElementById('hooksBox').innerHTML = currentPlan.hooks
+    .map((h, i) => `<div class="hook-item">후킹 ${i + 1}안 · ${escapeHtml(h)}</div>`).join('');
+  document.getElementById('scenesBox').innerHTML = currentPlan.scenes
+    .map(s => `
+      <div class="scene">
+        <div class="tc">${escapeHtml(s.tc)}</div>
+        <div>
+          <h4>${escapeHtml(s.title)}</h4>
+          <p>${escapeHtml(s.line)}</p>
+          <div class="cam">${escapeHtml(s.cam)}</div>
+        </div>
+      </div>
+    `).join('');
+  document.getElementById('shootBox').textContent = currentPlan.shootGuide;
+  document.getElementById('editorBox').textContent = currentPlan.editorBrief;
+  document.getElementById('plainBox').textContent =
+    `[숏폼 기획안 · ${currentPlan.brand} (${currentPlan.len}초)]\n\n` +
+    `■ 후킹 카피\n` + currentPlan.hooks.map((h, i) => `${i + 1}. ${h}`).join('\n') + `\n\n` +
+    `■ 대본·장면\n` + currentPlan.scenes.map(s => `[${s.tc}] ${s.title}: ${s.line}`).join('\n') + `\n\n` +
+    currentPlan.shootGuide + `\n\n` + currentPlan.editorBrief;
+}
+
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+function renderPresets() {
+  const row = document.getElementById('presetRow');
+  row.innerHTML = PRESETS.map((p, idx) =>
+    `<button class="chip ${idx === 0 ? 'active' : ''}" data-id="${p.id}">${p.label}</button>`
+  ).join('');
+  row.querySelectorAll('.chip').forEach(btn => {
+    btn.addEventListener('click', () => {
+      row.querySelectorAll('.chip').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const p = PRESETS.find(x => x.id === btn.dataset.id);
+      if (p) applyPreset(p);
+    });
+  });
+}
+
+function applyPreset(p) {
+  document.getElementById('inBrand').value = p.brand;
+  document.getElementById('inTarget').value = p.target;
+  document.getElementById('inPoint').value = p.point;
+  document.getElementById('inRef').value = p.ref || '';
+  buildPlan();
+}
+
+function updateCalc() {
+  const price = Number(document.getElementById('inPrice').value) || 0;
+  const cost = Number(document.getElementById('inCost').value) || 0;
+  const profit = price - cost;
+  document.getElementById('outProfit').textContent = profit.toLocaleString('ko-KR') + '원';
+}
+
+function loadSaved() {
+  const listEl = document.getElementById('savedList');
+  const items = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k && k.startsWith(SAVED_PREFIX)) {
+      try {
+        items.push({ key: k, data: JSON.parse(localStorage.getItem(k)) });
+      } catch (e) {}
+    }
+  }
+  items.sort((a, b) => (b.data.createdAt || '').localeCompare(a.data.createdAt || ''));
+  document.getElementById('savedCount').textContent = items.length;
+  if (!items.length) {
+    listEl.innerHTML = '<div style="font-size:13px;color:var(--muted);">아직 저장된 기획안이 없어요. 위에서 <b>보관함에 저장</b>을 눌러 보세요.</div>';
+    return;
+  }
+  listEl.innerHTML = items.map(it => `
+    <div class="saved-item">
+      <div class="saved-item-main" data-key="${escapeHtml(it.key)}">
+        <strong>${escapeHtml(it.data.brand)}</strong>
+        <span>${escapeHtml(it.data.len)}초 · ${escapeHtml(it.data.createdAt || '')}</span>
+      </div>
+      <button class="del-btn" data-del="${escapeHtml(it.key)}">삭제</button>
+    </div>
+  `).join('');
+
+  listEl.querySelectorAll('.saved-item-main').forEach(el => {
+    el.addEventListener('click', () => {
+      const raw = localStorage.getItem(el.dataset.key);
+      if (!raw) return;
+      const d = JSON.parse(raw);
+      document.getElementById('inBrand').value = d.brand || '';
+      document.getElementById('inTarget').value = d.target || '';
+      document.getElementById('inPoint').value = d.point || '';
+      document.getElementById('inRef').value = d.ref || '';
+      document.getElementById('inLen').value = String(d.len || 30);
+      currentPlan = d;
+      renderPlan();
+      showToast('저장된 기획안을 불러왔어요!');
+    });
+  });
+
+  listEl.querySelectorAll('.del-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      localStorage.removeItem(btn.dataset.del);
+      loadSaved();
+      showToast('삭제했어요.');
+    });
+  });
+}
+
+document.getElementById('tabBar').querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.getElementById('tabBar').querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    tab.classList.add('active');
+    const target = tab.dataset.tab;
+    document.getElementById('paneScript').classList.toggle('hidden', target !== 'script');
+    document.getElementById('paneShoot').classList.toggle('hidden', target !== 'shoot');
+    document.getElementById('paneEditor').classList.toggle('hidden', target !== 'editor');
+    document.getElementById('panePlain').classList.toggle('hidden', target !== 'plain');
+  });
+});
+
+document.getElementById('btnGen').addEventListener('click', () => {
+  buildPlan();
+  showToast('새 기획안을 만들었어요!');
+});
+
+document.getElementById('btnSave').addEventListener('click', () => {
+  if (!currentPlan) return;
+  const key = SAVED_PREFIX + Date.now();
+  localStorage.setItem(key, JSON.stringify(currentPlan));
+  loadSaved();
+  showToast('보관함에 저장했어요!');
+});
+
+document.getElementById('inPrice').addEventListener('input', updateCalc);
+document.getElementById('inCost').addEventListener('input', updateCalc);
+
+renderPresets();
+applyPreset(PRESETS[0]);
+updateCalc();
+loadSaved();
+</script>
+</body>
+</html>

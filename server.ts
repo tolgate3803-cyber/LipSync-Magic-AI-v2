@@ -20,6 +20,11 @@ app.get(["/privacy", "/privacy.html", "/privacy-policy"], (req, res) => {
   res.sendFile(path.join(process.cwd(), "public", "privacy.html"));
 });
 
+// 🎬 숏폼 기획안 생성기 (무료 대행툴) — /shorts 로도 바로 열리게 연결
+app.get(["/shorts", "/shorts/", "/shorts.html"], (req, res) => {
+  res.sendFile(path.join(process.cwd(), "public", "shorts.html"));
+});
+
 // Dedicated endpoint to download store graphics with proper binary MIME type and attachment header
 app.get("/api/download-asset", (req, res) => {
   const { type, format = "png" } = req.query;
