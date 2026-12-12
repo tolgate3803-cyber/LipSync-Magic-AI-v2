@@ -328,6 +328,23 @@
     color: var(--muted);
   }
 
+  .ai-note {
+    margin-top: 10px;
+    padding: 9px 11px;
+    border-radius: 10px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 12px;
+    line-height: 1.55;
+    font-weight: 600;
+  }
+  .ai-meta {
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 8px;
+    line-height: 1.55;
+  }
+
   .guide-box {
     background: var(--bg);
     border: 1px solid var(--line);
@@ -502,6 +519,7 @@
 
       <div class="tabs" id="tabBar">
         <button class="tab active" data-tab="script">대본·장면</button>
+        <button class="tab" data-tab="aivideo">🎬 유튜브 AI 영상용</button>
         <button class="tab" data-tab="shoot">광고주 촬영 가이드</button>
         <button class="tab" data-tab="editor">편집자 요청서</button>
         <button class="tab" data-tab="plain">전체 글 (복사용)</button>
@@ -513,6 +531,14 @@
         </div>
         <div id="hooksBox"></div>
         <div id="scenesBox"></div>
+      </div>
+      <div id="paneAiVideo" class="hidden">
+        <div class="copy-bar">
+          <button class="btn-sm accent" type="button" data-copy="aivideo">📋 AI 영상 문구 복사</button>
+        </div>
+        <div class="ai-meta" id="aiVideoMeta">URL·도메인, 따옴표, 대사 지시문을 자동으로 뺀 순수 장면 묘사예요. YouTube Create → <b>동영상 생성</b>에 한 장면씩 붙여넣으세요.</div>
+        <div id="aiVideoBox"></div>
+        <div class="ai-note">글자·로고·링크·말하는 장면이 없어 생성 필터에 걸리는 요소를 뺐습니다. 장면마다 따로 생성한 뒤 이어 붙이면 톤이 가장 잘 맞습니다.</div>
       </div>
       <div id="paneShoot" class="hidden">
         <div class="copy-bar">
@@ -595,6 +621,136 @@ const PRESETS = [
   }
 ];
 
+/* ===== 유튜브 AI 영상용: 순수 장면 묘사 생성 =====
+   URL·도메인·따옴표·대사 지시문·링크/CTA 표현을 걸러 내고,
+   업종 키워드에 맞는 시각 장면만 만든다. (YouTube Create 동영상 생성 프롬프트용) */
+const AI_DOMAIN_RE = /(?:https?:\/\/[^\s]+)|(?:\b(?:[a-z0-9][a-z0-9-]*\.)+(?:com|co|kr|net|org|io|me|tv|app|shop|store|site|xyz|dev|ai|ly|link)(?:\/[^\s]*)?)/gi;
+const AI_QUOTE_RE = /["'“”‘’「」『』]/g;
+const AI_DIALOG_RE = /(?:(?:라고|하고)\s*(?:말합니다|말한다|말해요|말해|말할|외칩니다|외친다|이야기합니다|이야기한다|전합니다|전한다|안내합니다|안내한다|묻습니다|묻는다))|대사|멘트|나레이션|보이스오버|자막|텍스트|로고|워터마크/g;
+const AI_PROMO_RE = /(?:무료|회원가입|가입|결제|할인|이벤트|바로\s*확인|확인해\s*보세요|지금\s*바로|클릭|링크|댓글|프로필|구독|좋아요|문의|상담\s*신청|예약\s*하기|신청)/g;
+
+const AI_KEYWORDS = [
+  ['fortune', ['사주', '운세', '타로', '신년', '토정', '관상', '궁합', '별자리', '점술', '재물운']],
+  ['building', ['건축', '도면', '견적', '리모델링', '시공', '인테리어', '평수', '공사', '입찰', '나라장터', '설계', '3d']],
+  ['clinic', ['병원', '치과', '한의원', '의원', '진료', '치료', '교정', '피부과', '정형', '내과']],
+  ['food', ['식당', '카페', '맛집', '메뉴', '음식', '커피', '디저트', '베이커리', '육수', '고기', '국밥']],
+  ['legal', ['변호사', '법률', '세무', '세금', '회계', '노무', '특허', '사무소', '법무']],
+  ['product', ['쇼핑', '판매', '스토어', '상품', '제품', '공구', '화장품', '의류']]
+];
+
+const AI_PACKS = {
+  fortune: { label: '운세·사주 장면', scenes: [
+    '깊은 밤 도시의 아파트 창가, 한 사람이 의자에 기대어 앉아 있다. 창밖으로 별이 총총한 밤하늘이 펼쳐지고 방 안에는 따뜻한 스탠드 불빛이 은은하게 번진다. 세로 화면, 미디엄샷, 얕은 심도.',
+    '나무 책상 위에 펼쳐진 오래된 책과 놓인 만년필, 손끝이 책장을 천천히 넘긴다. 옆에서 촛불 하나가 조용히 흔들리고 종이 결이 클로즈업으로 잡힌다.',
+    '스마트폰 화면 불빛을 받은 얼굴 클로즈업, 화면을 들여다보던 눈이 동그래지고 입가에 옅은 미소가 번진다. 배경은 흐릿한 밤 창가.',
+    '동트는 새벽, 창문으로 푸른 빛이 스며들고 식탁 위 머그컵에서 김이 천천히 피어오른다. 사람이 두 손으로 컵을 감싸 쥐고 창밖을 바라본다. 세로 화면, 역광.'
+  ] },
+  building: { label: '건축·견적 장면', scenes: [
+    '동트는 새벽 건설 현장, 철근 골조 위로 해가 떠오르고 안전모를 쓴 사람의 실루엣이 서 있다. 공기 중에 흩날리는 먼지가 빛을 받아 반짝인다. 세로 화면, 천천히 다가가는 와이드샷.',
+    '넓은 책상 위에 펼쳐진 도면, 자와 연필이 정밀하게 선을 긋는다. 푸른 도면 위로 흰 선이 또렷하게 남고 손끝이 클로즈업으로 잡힌다.',
+    '어둑한 방 안, 태블릿 화면 위에서 집의 입체 도면이 천천히 회전한다. 손가락이 화면을 밀어 벽면을 돌리고 화면 빛만 환하게 얼굴을 비춘다.',
+    '완성된 밝은 거실, 큰 창으로 오후 햇살이 쏟아진다. 사람이 방 가운데 서서 천천히 둘러보고 손끝으로 벽을 가볍게 짚는다. 세로 화면, 자연광.'
+  ] },
+  clinic: { label: '병원·진료 장면', scenes: [
+    '햇살이 드는 밝은 진료실, 흰 가운을 입은 사람이 환자 쪽으로 몸을 기울여 손끝으로 부드럽게 가리킨다. 파스텔 톤 벽과 초록 화분이 배경에 보인다.',
+    '진료 의자에 앉은 사람의 어깨에서 긴장이 풀리고, 굳어 있던 표정이 편안한 미소로 바뀐다. 옆에서 은은한 스탠드 빛이 얼굴을 비춘다.',
+    '장갑을 낀 손이 정밀한 기구를 집어 올리고, 금속 표면이 클로즈업으로 반짝인다. 배경은 흐릿한 흰색.',
+    '진료를 마친 사람이 문을 나서며 밝게 웃고, 창밖 초록 나무 아래로 걸어가는 발걸음이 보인다. 세로 화면, 자연광.'
+  ] },
+  food: { label: '음식·매장 장면', scenes: [
+    '김이 모락모락 피어오르는 그릇 클로즈업, 국물 표면에 기름방울이 반짝인다. 따뜻한 조명과 나무 식탁이 배경에 놓인다.',
+    '주방에서 커다란 국자를 힘껏 젓는 손, 피어오른 김이 얼굴에 닿는다. 아침 햇살이 창으로 길게 들어온다.',
+    '한 상 가득 차려진 음식이 위에서 내려다보는 구도로 펼쳐지고, 젓가락이 반찬 하나를 집어 든다.',
+    '첫입을 먹은 사람이 눈을 감았다 뜨며 고개를 끄덕이고, 옆 테이블 손님들로 배경이 북적인다. 세로 화면.'
+  ] },
+  legal: { label: '법률·세무 장면', scenes: [
+    '두꺼운 책등이 늘어선 서재, 손이 책 한 권을 천천히 빼낸다. 낮은 조명 아래 책등이 은은하게 빛난다.',
+    '나무 책상 위 서류 더미와 만년필, 서명하려던 손이 잠시 멈춘다. 클로즈업, 얕은 심도.',
+    '창가에 마주 앉은 두 사람 사이로 서류가 놓이고, 서로 고개를 끄덕인다. 따뜻한 역광이 두 사람의 윤곽을 감싼다.',
+    '정리된 책상, 노트북 화면과 식은 커피잔. 의자에 기대어 안도하듯 길게 숨을 내쉰다. 세로 화면.'
+  ] },
+  product: { label: '제품·쇼핑 장면', scenes: [
+    '어두운 배경에 놓인 물건 하나, 위에서 내려오는 부드러운 빛이 윤곽을 살린다. 물건이 천천히 회전하고 미세한 재질감이 클로즈업으로 보인다.',
+    '포장을 뜯는 손, 비닐이 바스러지는 순간이 슬로우 모션으로 잡힌다.',
+    '물건을 두 손으로 쥐고 이리저리 살피는 모습, 배경은 흐릿한 방 안.',
+    '물건이 탁자 위에 놓이고 창밖 햇살이 길게 드리운다. 세로 화면, 자연광.'
+  ] },
+  default: { label: '일상·서비스 장면', scenes: [
+    '이른 아침 도시의 거리, 사람들이 오가는 가운데 한 사람이 걸음을 멈추고 하늘을 올려다본다. 빌딩 사이로 빛이 쏟아진다. 세로 화면.',
+    '노트북 화면을 응시하는 사람의 손과 어깨, 화면 빛이 안경에 반사된다. 클로즈업, 얕은 심도.',
+    '화면을 보던 사람이 뒤로 기대며 안도하듯 어깨를 편다. 따뜻한 실내 조명.',
+    '해 질 무렵 창가, 컵을 든 채 편안한 표정으로 바깥을 바라본다. 세로 화면, 역광.'
+  ] }
+};
+
+function cleanForScene(text) {
+  return String(text || '')
+    .replace(AI_DOMAIN_RE, ' ')
+    .replace(AI_QUOTE_RE, ' ')
+    .replace(AI_DIALOG_RE, ' ')
+    .replace(AI_PROMO_RE, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function pickAiPack(topic) {
+  const t = topic.toLowerCase();
+  let best = 'default';
+  let bestScore = 0;
+  AI_KEYWORDS.forEach(pair => {
+    let score = 0;
+    pair[1].forEach(w => { if (t.indexOf(w) !== -1) score++; });
+    if (score > bestScore) { bestScore = score; best = pair[0]; }
+  });
+  return best;
+}
+
+function aiTimeCodes(len) {
+  if (len === 15) return ['0~3초', '3~9초', '9~13초', '13~15초'];
+  if (len === 45) return ['0~4초', '4~22초', '22~38초', '38~45초'];
+  return ['0~4초', '4~15초', '15~25초', '25~30초'];
+}
+
+function buildAiVideo(brandInput, pointInput, len) {
+  const topic = cleanForScene(brandInput) + ' ' + cleanForScene(pointInput);
+  const packKey = pickAiPack(topic);
+  const pack = AI_PACKS[packKey] || AI_PACKS.default;
+  const tcs = aiTimeCodes(len);
+  const scenes = pack.scenes.map((text, i) => ({ tc: tcs[i] || '', text }));
+  return {
+    packKey,
+    label: pack.label,
+    len,
+    scenes,
+    plain: scenes.map(s => s.text).join('\n\n')
+  };
+}
+
+function renderAiVideo(data) {
+  if (!data) return;
+  const box = document.getElementById('aiVideoBox');
+  box.innerHTML = data.scenes.map(s => `
+      <div class="scene">
+        <div class="tc">${escapeHtml(s.tc)}</div>
+        <div><p>${escapeHtml(s.text)}</p></div>
+      </div>
+    `).join('');
+  const meta = document.getElementById('aiVideoMeta');
+  if (meta) {
+    meta.innerHTML = `${escapeHtml(data.label)} · ${escapeHtml(data.len)}초 · 세로 9:16 — URL·도메인, 따옴표, 대사 지시문을 자동으로 뺀 순수 장면 묘사예요. YouTube Create → <b>동영상 생성</b>에 한 장면씩 붙여넣으세요.`;
+  }
+}
+
+function refreshAiVideo() {
+  const brand = document.getElementById('inBrand').value.trim();
+  const point = document.getElementById('inPoint').value.trim();
+  const len = Number(document.getElementById('inLen').value) || 30;
+  const data = buildAiVideo(brand, point, len);
+  if (currentPlan) currentPlan.aiVideo = data;
+  renderAiVideo(data);
+  return data;
+}
+
 const SAVED_PREFIX = 'sf_saved_';
 let currentPlan = null;
 
@@ -641,6 +797,11 @@ function getCopyPayload(kind) {
   if (!currentPlan) return { text: '', el: null };
   switch (kind) {
     case 'script': return { text: buildScriptText(), el: document.getElementById('scenesBox') };
+    case 'aivideo':
+      return {
+        text: (currentPlan && currentPlan.aiVideo && currentPlan.aiVideo.plain) || refreshAiVideo().plain,
+        el: document.getElementById('aiVideoBox')
+      };
     case 'shoot': return { text: currentPlan.shootGuide || '', el: document.getElementById('shootBox') };
     case 'editor': return { text: currentPlan.editorBrief || '', el: document.getElementById('editorBox') };
     case 'plain':
@@ -760,7 +921,7 @@ function buildPlan() {
 - 수정 요청: 초안 전달 후 1~2회 자막·컷 미세 조정 포함 희망
 ${ref ? `- 참고 톤앤매너 링크: ${ref}` : ''}`;
 
-  currentPlan = { brand, target, point, ref, len, hooks, scenes, shootGuide, editorBrief, createdAt: new Date().toISOString().slice(0, 16).replace('T', ' ') };
+  currentPlan = { brand, target, point, ref, len, hooks, scenes, shootGuide, editorBrief, aiVideo: buildAiVideo(brand, point, len), createdAt: new Date().toISOString().slice(0, 16).replace('T', ' ') };
   renderPlan();
 }
 
@@ -781,6 +942,10 @@ function renderPlan() {
     `).join('');
   document.getElementById('shootBox').textContent = currentPlan.shootGuide;
   document.getElementById('editorBox').textContent = currentPlan.editorBrief;
+  if (!currentPlan.aiVideo) {
+    currentPlan.aiVideo = buildAiVideo(currentPlan.brand, currentPlan.point, currentPlan.len);
+  }
+  renderAiVideo(currentPlan.aiVideo);
   document.getElementById('plainBox').textContent =
     `[숏폼 기획안 · ${currentPlan.brand} (${currentPlan.len}초)]\n\n` +
     `■ 후킹 카피\n` + currentPlan.hooks.map((h, i) => `${i + 1}. ${h}`).join('\n') + `\n\n` +
@@ -880,9 +1045,11 @@ document.getElementById('tabBar').querySelectorAll('.tab').forEach(tab => {
     tab.classList.add('active');
     const target = tab.dataset.tab;
     document.getElementById('paneScript').classList.toggle('hidden', target !== 'script');
+    document.getElementById('paneAiVideo').classList.toggle('hidden', target !== 'aivideo');
     document.getElementById('paneShoot').classList.toggle('hidden', target !== 'shoot');
     document.getElementById('paneEditor').classList.toggle('hidden', target !== 'editor');
     document.getElementById('panePlain').classList.toggle('hidden', target !== 'plain');
+    if (target === 'aivideo') refreshAiVideo();
   });
 });
 
