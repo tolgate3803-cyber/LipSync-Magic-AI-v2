@@ -405,6 +405,8 @@ function buildCanonicalBuildingInfo(parsed: any, aiInfo: any, prompt: string) {
     buildingStructure: structure,
     landArea,
     buildingArea,
+    landAreaPyeong: Math.round((parsed.siteAreaPyeong || 0) * 10) / 10,
+    buildingAreaPyeong: Math.round((parsed.footprintAreaPyeong || 0) * 10) / 10,
     floorsAbove,
     floorsBelow,
     buildingHeight,

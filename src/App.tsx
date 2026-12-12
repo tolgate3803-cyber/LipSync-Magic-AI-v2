@@ -636,7 +636,10 @@ export default function App() {
     luxury: 1.70
   };
 
-  const recalculateAllQuantities = (
+  // 입력값으로 견적 항목 수량·단가를 다시 계산해 '새 목록'으로 돌려준다.
+  // (템플릿을 막 불러온 목록처럼 state 반영 전 목록에도 바로 적용할 수 있게 순수 함수로 둔다)
+  const buildRecalculatedItems = (
+    items: EstimateItem[],
     area: number,
     above: number,
     below: number,
@@ -645,10 +648,10 @@ export default function App() {
     foundation: number,
     roof: number,
     tier: 'economy' | 'standard' | 'premium' | 'luxury' = costTier
-  ) => {
+  ): EstimateItem[] => {
     const totalFloorArea = area * (above + below);
     const mult = costMultipliers[tier];
-    setEstimateItems(prev => prev.map(item => {
+    return items.map(item => {
       let qty = item.quantity;
       if (item.id === 'c1') qty = Math.round((area * 1.3) * excavation);
       else if (item.id === 'c2') qty = Math.round(((area * 1.3) * excavation) * 1.25);
@@ -716,7 +719,20 @@ export default function App() {
         laborCost: pLabor,
         equipmentCost: pEquip
       };
-    }));
+    });
+  };
+
+  const recalculateAllQuantities = (
+    area: number,
+    above: number,
+    below: number,
+    height: number,
+    excavation: number,
+    foundation: number,
+    roof: number,
+    tier: 'economy' | 'standard' | 'premium' | 'luxury' = costTier
+  ) => {
+    setEstimateItems(prev => buildRecalculatedItems(prev, area, above, below, height, excavation, foundation, roof, tier));
   };
 
   const recalculateSoftCosts = (
@@ -893,8 +909,11 @@ export default function App() {
     }
     if (positive(info.buildingArea)) {
       const area = Math.round(info.buildingArea);
+      const pyung = positive(info.buildingAreaPyeong)
+        ? Math.round(info.buildingAreaPyeong * 10) / 10
+        : Math.round((area / 3.30578) * 10) / 10;
       setMasterBuildingArea(area);
-      setMasterPyungArea(Math.round((area / 3.30578) * 10) / 10);
+      setMasterPyungArea(pyung);
       setMasterRoofArea(Math.round(area * 1.1));
       changed = true;
     }
@@ -2091,10 +2110,19 @@ export default function App() {
   const loadQuoteTemplate = (index: number) => {
     const template = QUOTE_TEMPLATES[index];
     setEstimateTitle(template.title);
-    setEstimateItems(template.items.map(item => ({
-      ...item,
-      id: Math.random().toString()
-    })));
+    // 표준 공정 id(c1…)를 유지해야 현재 입력한 면적·층수로 수량이 다시 계산된다.
+    const freshItems = template.items.map(item => ({ ...item })) as EstimateItem[];
+    setEstimateItems(buildRecalculatedItems(
+      freshItems,
+      masterBuildingArea,
+      masterFloorsAbove,
+      masterFloorsBelow,
+      masterBuildingHeight,
+      masterExcavationDepth,
+      masterFoundationThickness,
+      masterRoofArea,
+      costTier
+    ));
   };
 
   const exportToExcel = async () => {
