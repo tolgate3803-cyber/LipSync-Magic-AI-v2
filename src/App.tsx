@@ -1971,7 +1971,7 @@ export default function App() {
       setBuildGenBuildingImg(null);
       setBuildGenFloorPlanImg(null);
       setBuildGenElevationImg(null);
-      setBlueprintError("AI 이미지 생성 서비스에 연결하지 못했습니다. Gemini API 키와 모델명을 확인한 뒤 다시 시도해 주세요.");
+      setBlueprintError("AI 이미지 생성 서비스에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.");
       if (isAutoSync) {
         // AI 이미지 서비스에 연결하지 못해도 견적 입력값은 기본 규격으로 유지한다.
         syncSpecsToEstimator({ siteAreaPyeong: 200, footprintAreaPyeong: 120, floors: 2, siteAreaSqm: 661.2, footprintAreaSqm: 396.7, totalFloorAreaSqm: 793.4, buildingType: "", architecturalStyle: "modern" }, false, true);

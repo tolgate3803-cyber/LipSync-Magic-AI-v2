@@ -68,6 +68,62 @@ const hasGeminiApiKey = (): boolean => {
   return typeof key === "string" && key.trim().length > 10;
 };
 
+// ── 무료 이미지 생성 폴백 (Cloudflare Workers AI · FLUX.1-schnell) ──
+// 구글 Gemini 무료 등급은 이미지 모델을 아예 열어 주지 않으므로(429 Free Tier limit: 0),
+// 카드 등록 없이 무료인 Cloudflare Workers AI로 실제 건축 이미지를 만든다(무료 하루 10,000 neurons).
+const getCloudflareApiToken = (): string => (process.env.CLOUDFLARE_AI_TOKEN || "").trim();
+const getCloudflareAccountId = (): string => (process.env.CLOUDFLARE_AI_ACCOUNT_ID || "").trim();
+const hasCloudflareAi = (): boolean => getCloudflareApiToken().length > 20 && getCloudflareAccountId().length > 10;
+
+// Cloudflare 무료 이미지 AI로 이미지 1장 생성 — 성공하면 `data:image/jpeg;base64,…`, 실패하면 null
+async function generateImageWithCloudflare(prompt: string, aspectRatio: string): Promise<string | null> {
+  if (!hasCloudflareAi()) return null;
+
+  const composition =
+    aspectRatio === "9:16"
+      ? "vertical composition, the whole building centered with sky above, generous headroom"
+      : aspectRatio === "4:3"
+        ? "centered composition, the full drawing inside the frame with clean margins, even flat lighting"
+        : "wide cinematic composition, the whole building visible with sky above, 16:9 framing";
+
+  const finalPrompt = `${(prompt || "").trim()} ${composition}, architectural visualization, photorealistic, highly detailed, clean lines, no text, no watermark, no people, no hands`.slice(0, 1800);
+
+  const endpoint = `https://api.cloudflare.com/client/v4/accounts/${getCloudflareAccountId()}/ai/run/@cf/black-forest-labs/flux-1-schnell`;
+
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${getCloudflareApiToken()}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ prompt: finalPrompt, steps: 4 }),
+        signal: AbortSignal.timeout(60000),
+      });
+
+      if (!response.ok) {
+        const bodyText = await response.text().catch(() => "");
+        console.warn(`[Cloudflare Image] ${response.status} on attempt ${attempt}:`, bodyText.slice(0, 300));
+        continue;
+      }
+
+      const data: any = await response.json();
+      const base64 = data?.result?.image;
+      if (typeof base64 === "string" && base64.length > 1000) {
+        const neurons = data?.result?.usage?.neurons;
+        console.log(`[Cloudflare Image] Success (attempt ${attempt}${neurons ? `, ${neurons} neurons` : ""})`);
+        return `data:image/jpeg;base64,${base64}`;
+      }
+      console.warn(`[Cloudflare Image] No image in response on attempt ${attempt}:`, JSON.stringify(data).slice(0, 300));
+    } catch (err: any) {
+      console.warn(`[Cloudflare Image] Failed on attempt ${attempt}:`, err?.message || err);
+    }
+  }
+
+  return null;
+}
+
 // Initialize GoogleGenAI SDK safely
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY || "AIzaSy_Placeholder_Key",
@@ -2793,7 +2849,7 @@ Return a JSON object with "renderPrompt" and "renderPromptKorean".`
       const generatedBuildingBase64 = await generateImageWithFallback(renderPrompt, "16:9", "rendering", style, isHanok ? "단독 주택" : "상업용 빌딩");
       if (!generatedBuildingBase64) {
         return res.status(502).json({
-          error: "AI 이미지 생성 서비스에 연결하지 못했습니다. (Gemini API 키가 설정되어 있는지 확인해 주세요) 잠시 후 다시 시도해 주세요.",
+          error: "AI 이미지 생성 서비스에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.",
           renderPrompt,
           renderPromptKorean
         });
@@ -2853,7 +2909,7 @@ Return a JSON object with "renderPrompt" and "renderPromptKorean".`
       ]);
       if (!generatedFloorPlan || !generatedElevation) {
         return res.status(502).json({
-          error: "AI 이미지 생성 서비스에 연결하지 못했습니다. (Gemini API 키가 설정되어 있는지 확인해 주세요) 잠시 후 다시 시도해 주세요.",
+          error: "AI 이미지 생성 서비스에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.",
           buildingDescription
         });
       }
@@ -2873,7 +2929,7 @@ Return a JSON object with "renderPrompt" and "renderPromptKorean".`
     console.error("[Blueprint API] Conversion error:", error);
     // 예전에는 가짜 스톡 사진을 성공인 척 돌려줬지만, 이제는 실패를 그대로 알린다.
     return res.status(502).json({
-      error: "AI 도면 변환에 실패했습니다. 잠시 후 다시 시도해 주세요. (Gemini API 연결 또는 응답 지연 문제일 수 있습니다)"
+      error: "AI 도면 변환에 실패했습니다. 잠시 후 다시 시도해 주세요. (AI 이미지 서비스 응답 지연일 수 있습니다)"
     });
   }
 });
@@ -2886,24 +2942,32 @@ async function generateImageWithFallback(
   _style?: string, 
   _bType?: string
 ): Promise<string | null> {
-  try {
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.1-flash-lite-image',
-      contents: { parts: [{ text: prompt }] },
-      config: {
-        imageConfig: {
-          aspectRatio,
+  // 1순위: Google Gemini 이미지 모델 (유료 등급이 열린 계정이면 이쪽이 먼저 쓰인다)
+  if (hasGeminiApiKey()) {
+    try {
+      const response = await ai.models.generateContent({
+        model: 'gemini-3.1-flash-lite-image',
+        contents: { parts: [{ text: prompt }] },
+        config: {
+          imageConfig: {
+            aspectRatio,
+          }
+        }
+      });
+      for (const part of (response.candidates?.[0]?.content?.parts || [])) {
+        if (part.inlineData) {
+          return `data:image/png;base64,${part.inlineData.data}`;
         }
       }
-    });
-    for (const part of (response.candidates?.[0]?.content?.parts || [])) {
-      if (part.inlineData) {
-        return `data:image/png;base64,${part.inlineData.data}`;
-      }
+    } catch (err: any) {
+      console.warn(`[Gemini Image] Failed to generate image for prompt: "${prompt}". Error:`, err.message || err);
     }
-  } catch (err: any) {
-    console.warn(`[Gemini Image] Failed to generate image for prompt: "${prompt}". Error:`, err.message || err);
   }
+
+  // 2순위: 무료 폴백 — Cloudflare Workers AI (FLUX.1-schnell, 카드 등록 없는 무료 티어)
+  const freeImage = await generateImageWithCloudflare(prompt, aspectRatio);
+  if (freeImage) return freeImage;
+
   return null;
 }
 
@@ -3069,7 +3133,7 @@ app.post("/api/ai-render-orbit", async (req, res) => {
     if (!imageUrl) {
       return res.status(502).json({
         success: false,
-        error: "AI 3D 회전 렌더링 이미지를 만들지 못했습니다. (Gemini API 연결 확인 필요)",
+        error: "AI 3D 회전 렌더링 이미지를 만들지 못했습니다. 잠시 후 다시 시도해 주세요.",
         prompt
       });
     }
