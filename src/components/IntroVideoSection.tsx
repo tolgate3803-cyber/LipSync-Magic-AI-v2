@@ -46,8 +46,7 @@ export const IntroVideoSection: React.FC = () => {
       {isOpen && (
         <div className="mt-4 pt-3 border-t border-[#D8CFC0]/70">
           <div
-            className="relative w-full aspect-video rounded-xl overflow-hidden bg-black/90 shadow-inner select-none"
-            style={{ WebkitTouchCallout: 'none' }}
+            className="video-guard relative w-full aspect-video rounded-xl overflow-hidden bg-black/90 shadow-inner select-none"
             onContextMenu={(e) => e.preventDefault()}
           >
             <video
