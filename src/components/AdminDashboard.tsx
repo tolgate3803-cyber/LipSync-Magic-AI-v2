@@ -23,7 +23,19 @@ export type AdminDashboardProps = {
   eventLabels?: Record<string, string>;
 };
 
-type DayRow = { date: string; visitors: number; hits: number; events: Record<string, number> };
+type SplitTotals = { visitors: number; hits: number };
+type DayRow = {
+  date: string;
+  visitors: number;
+  hits: number;
+  events: Record<string, number>;
+  /** 분리 집계가 있는 날인지(없으면 분리 전 '기존 합산') */
+  split?: boolean;
+  customer?: SplitTotals;
+  internal?: SplitTotals;
+  admin?: SplitTotals;
+  auto?: SplitTotals;
+};
 type BiddingApplication = {
   id: string;
   createdAt: string;
@@ -143,12 +155,82 @@ type Stats = {
   last7: { visitors: number; hits: number };
   last30: { visitors: number; hits: number };
   allTime: { visitors: number; hits: number; firstRecordDate: string };
+  /** 순수 외부 고객 */
+  customer: { today: SplitTotals; yesterday: SplitTotals; last7: SplitTotals; last30: SplitTotals; allTime: SplitTotals };
+  /** 관리자·점검(사람) + 자동 점검·봇 */
+  internal: {
+    today: SplitTotals;
+    yesterday: SplitTotals;
+    last7: SplitTotals;
+    last30: SplitTotals;
+    allTime: SplitTotals;
+    auto: { today: SplitTotals; yesterday: SplitTotals; last7: SplitTotals; last30: SplitTotals };
+  };
+  /** 분리 이전 날짜의 합산 기록 */
+  legacy: { visitors: number; hits: number; days: number };
+  splitStartedAt: string | null;
+  deviceMarked: boolean;
   days: DayRow[];
   eventTotals: Record<string, number>;
+  internalEventTotals: Record<string, number>;
   note: string;
 };
 
 const n = (v: number | undefined) => (typeof v === "number" ? v.toLocaleString("ko-KR") : "-");
+
+/** 영어 기능 이름이 그대로 노출되지 않도록, 모르는 이름도 한국어로 풀어 씁니다. */
+const EVENT_TOKENS: Record<string, string> = {
+  bidding: "입찰",
+  bid: "입찰",
+  lookup: "조회",
+  search: "검색",
+  recommend: "추천",
+  save: "저장",
+  saved: "저장",
+  estimate: "견적",
+  run: "산출",
+  quote: "견적",
+  calc: "계산",
+  excel: "엑셀",
+  download: "다운로드",
+  pdf: "PDF",
+  print: "인쇄",
+  blueprint: "도면",
+  drawing: "도면",
+  convert: "변환",
+  avatar: "아바타",
+  briefing: "브리핑",
+  youtube: "유튜브",
+  video: "영상",
+  apply: "신청",
+  application: "신청",
+  popup: "팝업",
+  open: "열림",
+  cta: "버튼 클릭",
+  click: "클릭",
+  link: "바로가기",
+  enter: "시작하기",
+  register: "등록",
+  premium: "프리미엄",
+  ai: "AI",
+  home: "홈",
+  dashboard: "대시보드",
+  view: "보기",
+  result: "결과",
+  event: "이벤트",
+  track: "추적",
+  "3d": "3D",
+};
+
+const labelForEvent = (key: string, map: Record<string, string>): string => {
+  if (map[key]) return map[key];
+  const words = key
+    .split(/[_:]/)
+    .filter(Boolean)
+    .map((part) => EVENT_TOKENS[part] || (/^[가-힣]/.test(part) ? part : ""))
+    .filter(Boolean);
+  return words.length > 0 ? words.join(" ") : "기타 기능";
+};
 
 const dateLabel = (iso: string) => {
   const [, m, d] = iso.split("-");
@@ -192,6 +274,9 @@ export default function AdminDashboard({
   const [blockBusy, setBlockBusy] = useState("");
   const [results, setResults] = useState<Record<string, BidResult>>({});
   const [resultBusy, setResultBusy] = useState("");
+  /** 이 브라우저가 '관리자·점검'으로 표시돼 있는지 */
+  const [deviceInternal, setDeviceInternal] = useState(false);
+  const [deviceBusy, setDeviceBusy] = useState(false);
 
   const loadApps = useCallback(async () => {
     try {
@@ -237,13 +322,90 @@ export default function AdminDashboard({
       setPhase("login");
       return;
     }
-    const data = (await res.json()) as Stats;
-    if (data?.ok) {
+    const raw = (await res.json()) as Stats & { customer?: Stats["customer"] };
+    if (raw?.ok) {
+      // 예전 서버 응답(분리 값 없음)이 와도 화면이 깨지지 않게 채워 준다.
+      const zero: SplitTotals = { visitors: 0, hits: 0 };
+      const data: Stats = {
+        ...raw,
+        customer: raw.customer || {
+          today: zero,
+          yesterday: zero,
+          last7: zero,
+          last30: zero,
+          allTime: zero,
+        },
+        internal: raw.internal || {
+          today: zero,
+          yesterday: zero,
+          last7: zero,
+          last30: zero,
+          allTime: zero,
+          auto: { today: zero, yesterday: zero, last7: zero, last30: zero },
+        },
+        legacy: raw.legacy || { visitors: 0, hits: 0, days: 0 },
+        splitStartedAt: raw.splitStartedAt || null,
+        deviceMarked: Boolean(raw.deviceMarked),
+        internalEventTotals: raw.internalEventTotals || {},
+      };
       setStats(data);
+      setDeviceInternal(Boolean(data.deviceMarked));
       setPhase("stats");
       setLoadedAt(new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }));
     }
   }, []);
+
+  /** #admin을 연 브라우저는 기본으로 '관리자·점검'으로 표시해 고객 숫자에서 뺍니다. */
+  useEffect(() => {
+    let off = false;
+    try {
+      off = window.localStorage.getItem("admin_device_off") === "1";
+    } catch {
+      off = false;
+    }
+    void (async () => {
+      try {
+        const res = await fetch("/api/admin/device", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ internal: !off }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { internal?: boolean };
+        setDeviceInternal(Boolean(data?.internal));
+      } catch {
+        /* 표시 실패는 통계에만 영향 — 화면은 그대로 쓴다 */
+      }
+    })();
+  }, []);
+
+  const toggleDevice = async () => {
+    if (deviceBusy) return;
+    const next = !deviceInternal;
+    setDeviceBusy(true);
+    try {
+      const res = await fetch("/api/admin/device", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ internal: next }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { internal?: boolean };
+      if (res.ok) {
+        setDeviceInternal(Boolean(data?.internal));
+        try {
+          window.localStorage.setItem("admin_device_off", next ? "0" : "1");
+        } catch {
+          /* ignore */
+        }
+        await loadStats();
+      }
+    } catch {
+      /* ignore */
+    } finally {
+      setDeviceBusy(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -573,12 +735,17 @@ export default function AdminDashboard({
   const eventRows = useMemo(() => {
     const totals: Record<string, number> = stats?.eventTotals || {};
     return Object.entries(totals)
-      .map(([key, count]) => ({ key, count, label: eventLabels[key] || key }))
+      .map(([key, count]) => ({ key, count, label: labelForEvent(key, eventLabels) }))
       .sort((a, b) => b.count - a.count);
   }, [stats, eventLabels]);
 
   const rowActivity = (events: Record<string, number>) =>
     Object.values(events || {}).reduce<number>((a, b) => a + (Number(b) || 0), 0);
+
+  const splitDate = stats?.splitStartedAt
+    ? new Date(stats.splitStartedAt).toLocaleDateString("en-CA", { timeZone: "Asia/Seoul" })
+    : "";
+  const splitDateLabel = splitDate ? dateLabel(splitDate) : "";
 
   if (phase === "checking") {
     return (
@@ -692,51 +859,115 @@ export default function AdminDashboard({
           <>
             <p className="mt-3 text-[13px] text-[#8A8378]">
               오늘({dateLabel(stats.today.date)} {weekday(stats.today.date)}) 기준 · {loadedAt} 새로고침
+              {splitDateLabel ? ` · ${splitDateLabel}부터 고객/관리자 분리 집계` : ""}
             </p>
 
-            <section className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-2xl border border-[#E0D6C4] bg-white p-4 sm:p-5">
-                <p className="text-[13px] font-bold text-[#6B6459]">오늘 방문자</p>
-                <p className="mt-1 text-3xl font-extrabold sm:text-4xl" style={{ color: accent }}>
-                  {n(stats.today.visitors)}
-                  <span className="ml-1 text-base font-bold text-[#8A8378]">명</span>
-                </p>
+            {/* ① 순수 외부 고객 — 가장 먼저, 크게 */}
+            <section className="mt-4 rounded-3xl border-2 border-[#059669]/35 bg-white p-4 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-[15px] font-extrabold" style={{ color: accent }}>
+                    👤 순수 외부 고객
+                  </p>
+                  <p className="mt-0.5 text-[12.5px] leading-relaxed text-[#6B6459]">
+                    사장님·사과·자동 점검 접속을 뺀, 실제로 찾아온 손님 숫자입니다.
+                  </p>
+                </div>
+                <span className="rounded-xl bg-[#F3EEE3] px-3 py-1.5 text-[11.5px] font-bold text-[#6B6459]">
+                  관리자·점검 접속은 아래에 따로
+                </span>
               </div>
-              <div className="rounded-2xl border border-[#E0D6C4] bg-white p-4 sm:p-5">
-                <p className="text-[13px] font-bold text-[#6B6459]">오늘 접속 수</p>
-                <p className="mt-1 text-3xl font-extrabold sm:text-4xl">
-                  {n(stats.today.hits)}
-                  <span className="ml-1 text-base font-bold text-[#8A8378]">회</span>
-                </p>
+              <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {[
+                  { label: "오늘", value: stats.customer.today, accent: true },
+                  { label: "어제", value: stats.customer.yesterday, accent: false },
+                  { label: "최근 7일", value: stats.customer.last7, accent: false },
+                  { label: "최근 30일", value: stats.customer.last30, accent: false },
+                ].map((item) => (
+                  <div
+                    key={item.label}
+                    className={`rounded-2xl border p-3.5 sm:p-4 ${
+                      item.accent ? "border-[#059669]/40 bg-[#F0FDF4]" : "border-[#EFE8DA] bg-[#FBFAF7]"
+                    }`}
+                  >
+                    <p className="text-[12.5px] font-bold text-[#6B6459]">{item.label}</p>
+                    <p
+                      className={`mt-1 text-3xl font-extrabold sm:text-4xl ${item.accent ? "" : "text-[#3F3A33]"}`}
+                      style={item.accent ? { color: accent } : undefined}
+                    >
+                      {n(item.value.visitors)}
+                      <span className="ml-1 text-base font-bold text-[#8A8378]">명</span>
+                    </p>
+                    <p className="mt-0.5 text-[11.5px] font-semibold text-[#8A8378]">
+                      접속 {n(item.value.hits)}회
+                    </p>
+                  </div>
+                ))}
               </div>
-              <div className="rounded-2xl border border-[#E0D6C4] bg-white p-4 sm:p-5">
-                <p className="text-[13px] font-bold text-[#6B6459]">어제 방문자</p>
-                <p className="mt-1 text-3xl font-extrabold sm:text-4xl">
-                  {n(stats.yesterday.visitors)}
-                  <span className="ml-1 text-base font-bold text-[#8A8378]">명</span>
+            </section>
+
+            {/* ② 관리자·점검 접속 — 보조 수치로 분리 */}
+            <section className="mt-3 rounded-2xl border border-[#D8CFC0] bg-[#F5F1E8] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[13px] font-extrabold text-[#5B554C]">
+                  🛠 관리자·점검 접속 <span className="font-bold text-[#8A8378]">(위 고객 숫자에서 뺀 값)</span>
                 </p>
+                <button
+                  type="button"
+                  onClick={() => void toggleDevice()}
+                  disabled={deviceBusy}
+                  className={`min-h-[34px] rounded-xl border px-3 py-1.5 text-[11.5px] font-bold disabled:opacity-60 ${
+                    deviceInternal
+                      ? "border-[#059669]/50 bg-[#D1FAE5] text-[#064E3B]"
+                      : "border-[#D8CFC0] bg-white text-[#6B6459]"
+                  }`}
+                >
+                  {deviceInternal ? "✓ 이 브라우저 = 관리자 기기" : "이 브라우저 = 손님으로 셈"}
+                </button>
               </div>
-              <div className="rounded-2xl border border-[#E0D6C4] bg-white p-4 sm:p-5">
-                <p className="text-[13px] font-bold text-[#6B6459]">최근 7일 방문자</p>
-                <p className="mt-1 text-3xl font-extrabold sm:text-4xl">
-                  {n(stats.last7.visitors)}
-                  <span className="ml-1 text-base font-bold text-[#8A8378]">명</span>
-                </p>
+              <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {[
+                  { label: "오늘", value: stats.internal.today },
+                  { label: "어제", value: stats.internal.yesterday },
+                  { label: "최근 7일", value: stats.internal.last7 },
+                  { label: "최근 30일", value: stats.internal.last30 },
+                ].map((item) => (
+                  <div key={item.label} className="rounded-xl border border-[#E0D6C4] bg-white px-3 py-2.5">
+                    <p className="text-[11.5px] font-bold text-[#6B6459]">{item.label}</p>
+                    <p className="mt-0.5 text-xl font-extrabold text-[#5B554C]">
+                      {n(item.value.visitors)}
+                      <span className="ml-0.5 text-[12px] font-bold text-[#8A8378]">명</span>
+                      <span className="ml-1.5 text-[12px] font-semibold text-[#8A8378]">
+                        {n(item.value.hits)}회
+                      </span>
+                    </p>
+                  </div>
+                ))}
               </div>
+              <p className="mt-2 text-[11.5px] leading-relaxed text-[#8A8378]">
+                사장님·사과가 #admin에서 연 브라우저와 점검용 프로그램은 여기로 셉니다. 자동 점검·절전방지 봇은
+                오늘 {n(stats.internal.auto.today.hits)}회(방문자 {n(stats.internal.auto.today.visitors)}명) 들어와
+                고객 숫자에 섞이지 않았습니다.
+              </p>
             </section>
 
             <section className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
               <div className="rounded-2xl border border-[#E0D6C4] bg-[#FBF8F1] p-4">
-                <p className="text-[12.5px] font-bold text-[#6B6459]">오늘 기능 이용</p>
+                <p className="text-[12.5px] font-bold text-[#6B6459]">오늘 손님 기능 이용</p>
                 <p className="mt-1 text-2xl font-extrabold">{n(rowActivity(stats.today.events))}회</p>
               </div>
               <div className="rounded-2xl border border-[#E0D6C4] bg-[#FBF8F1] p-4">
-                <p className="text-[12.5px] font-bold text-[#6B6459]">최근 30일 방문자 합계</p>
-                <p className="mt-1 text-2xl font-extrabold">{n(stats.last30.visitors)}명</p>
+                <p className="text-[12.5px] font-bold text-[#6B6459]">최근 30일 손님 방문 합</p>
+                <p className="mt-1 text-2xl font-extrabold">{n(stats.customer.last30.visitors)}명</p>
               </div>
               <div className="rounded-2xl border border-[#E0D6C4] bg-[#FBF8F1] p-4">
-                <p className="text-[12.5px] font-bold text-[#6B6459]">기록 시작 이후 누적</p>
-                <p className="mt-1 text-2xl font-extrabold">{n(stats.allTime.visitors)}명</p>
+                <p className="text-[12.5px] font-bold text-[#6B6459]">누적 손님(분리 후)</p>
+                <p className="mt-1 text-2xl font-extrabold">{n(stats.customer.allTime.visitors)}명</p>
+                {stats.legacy.days > 0 ? (
+                  <p className="mt-1 text-[11px] leading-relaxed text-[#8A8378]">
+                    분리 전 {stats.legacy.days}일 기록 {n(stats.legacy.visitors)}명은 합산으로 남겨 뒀습니다.
+                  </p>
+                ) : null}
               </div>
             </section>
 
@@ -762,19 +993,21 @@ export default function AdminDashboard({
                 </div>
               )}
               <p className="mt-2 text-[12.5px] leading-relaxed text-[#8A8378]">
-                같은 사람이 여러 번 써도 횟수는 그대로 늘어납니다. (사람 수가 아니라 이용 횟수)
+                같은 사람이 여러 번 써도 횟수는 그대로 늘어납니다. (사람 수가 아니라 이용 횟수) · 관리자·점검이 쓴
+                기능 이용 {n(rowActivity(stats.internalEventTotals))}회는 빼고 셉니다.
               </p>
             </section>
 
             <section className="mt-8">
               <h2 className="text-lg font-extrabold tracking-tight">최근 14일 방문자</h2>
               <div className="mt-3 overflow-x-auto rounded-2xl border border-[#E0D6C4] bg-white">
-                <table className="w-full min-w-[420px] border-collapse text-left">
+                <table className="w-full min-w-[560px] border-collapse text-left">
                   <thead>
                     <tr className="bg-[#F3EEE3] text-[13px] font-bold text-[#5B554C]">
                       <th className="px-4 py-3">날짜</th>
-                      <th className="px-4 py-3 text-right">방문자</th>
-                      <th className="px-4 py-3 text-right">접속 수</th>
+                      <th className="px-4 py-3 text-right">순수 고객</th>
+                      <th className="px-4 py-3 text-right">고객 접속</th>
+                      <th className="px-4 py-3 text-right">관리자·점검</th>
                       <th className="px-4 py-3 text-right">기능 이용</th>
                     </tr>
                   </thead>
@@ -788,14 +1021,43 @@ export default function AdminDashboard({
                           {dateLabel(day.date)} ({weekday(day.date)})
                           {idx === 0 ? <span className="ml-2 text-[12px] font-bold" style={{ color: accent }}>오늘</span> : null}
                         </td>
-                        <td className="border-t border-[#EFE8DA] px-4 py-3 text-right">{n(day.visitors)}명</td>
-                        <td className="border-t border-[#EFE8DA] px-4 py-3 text-right">{n(day.hits)}회</td>
+                        {day.split ? (
+                          <>
+                            <td className="border-t border-[#EFE8DA] px-4 py-3 text-right">
+                              {n(day.customer?.visitors)}명
+                            </td>
+                            <td className="border-t border-[#EFE8DA] px-4 py-3 text-right">
+                              {n(day.customer?.hits)}회
+                            </td>
+                            <td className="border-t border-[#EFE8DA] px-4 py-3 text-right text-[#8A8378]">
+                              {n(day.internal?.visitors)}명
+                              {(day.auto?.hits || 0) > 0 ? (
+                                <span className="ml-1 text-[11px]">(자동 {n(day.auto?.hits)}회)</span>
+                              ) : null}
+                            </td>
+                          </>
+                        ) : (
+                          <>
+                            <td className="border-t border-[#EFE8DA] px-4 py-3 text-right text-[#8A8378]">
+                              합산 {n(day.visitors)}명
+                            </td>
+                            <td className="border-t border-[#EFE8DA] px-4 py-3 text-right text-[#8A8378]">
+                              {n(day.hits)}회
+                            </td>
+                            <td className="border-t border-[#EFE8DA] px-4 py-3 text-right text-[11.5px] text-[#8A8378]">
+                              분리 전
+                            </td>
+                          </>
+                        )}
                         <td className="border-t border-[#EFE8DA] px-4 py-3 text-right">{n(rowActivity(day.events))}회</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
+              <p className="mt-2 text-[12px] leading-relaxed text-[#8A8378]">
+                분리 전 날짜는 고객·관리자를 나눠 두지 않아 ‘합산’으로 표시합니다.
+              </p>
             </section>
 
             <section className="mt-8">

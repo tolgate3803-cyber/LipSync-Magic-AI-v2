@@ -5,6 +5,12 @@
  *   '방문자' 1명으로 셉니다. IP는 원문을 저장하지 않고 하루 단위 해시로만 보관합니다.
  * - 활동 집계: 서버 API에서 일어난 기능 이용(견적·엑셀·입찰 등)과 화면에서 보내는
  *   버튼 클릭 이벤트(/api/track)를 이름별로 셉니다.
+ * - 순수 외부 고객 / 관리자·점검 분리 (2026-12-12부터):
+ *   · 관리자·점검 = ①#admin에 들어온 브라우저(관리자 세션 쿠키 또는 admin_device 쿠키)
+ *     ②자동 점검·봇 User-Agent(curl·python·HeadlessChrome·Playwright·Pickle·KeepAlive 등)
+ *     ③내부 점검 헤더(x-internal-audit: 1)
+ *   · 그 밖의 일반 브라우저 접속만 '순수 외부 고객'으로 셉니다.
+ *   · 분리 이전 날짜는 나눈 값이 없으므로 '기존 합산'으로 그대로 둡니다.
  * - 보관: ①프로세스 메모리 ②JSON 파일(data/analytics.json) ③외부 저장소(Firebase Firestore).
  *   Render 무료 플랜은 재배포·재시작·절전 때 파일이 사라지므로, 45초에 한 번(그리고
  *   종료 신호를 받을 때) Firestore에 조용히 저장하고 서버가 켜질 때 다시 불러옵니다.
@@ -15,6 +21,7 @@
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
+import { AsyncLocalStorage } from "async_hooks";
 import type { Express, NextFunction, Request, RequestHandler, Response } from "express";
 import {
   asRecord,
@@ -25,14 +32,29 @@ import {
 } from "./stats-sync";
 
 type DayRecord = {
+  /** 전체 접속 수(고객 + 관리자·점검 사람. 자동 점검·봇은 따로 셈) */
   hits: number;
+  /** 전체 방문자 해시(고객 + 관리자·점검 사람) */
   visitors: string[];
+  /** 고객이 쓴 기능 이용 횟수(분리 이후에는 관리자·점검 몫은 internalEvents로) */
   events: Record<string, number>;
+  /** ── 아래는 2026-12-12 분리 집계 이후에만 채워집니다 ── */
+  customerHits?: number;
+  customerVisitors?: string[];
+  adminHits?: number;
+  adminVisitors?: string[];
+  /** 자동 점검·봇(합계에는 넣지 않고 참고용으로만 셈) */
+  autoHits?: number;
+  autoVisitors?: string[];
+  /** 관리자·점검에서 일어난 기능 이용 */
+  internalEvents?: Record<string, number>;
 };
 
 type Store = {
   salt: string;
   startedAt: string;
+  /** 분리 집계를 시작한 시각(ISO). 이 날짜 이전 기록은 '기존 합산'입니다. */
+  splitStartedAt?: string;
   days: Record<string, DayRecord>;
 };
 
@@ -47,9 +69,19 @@ export type AdminAnalytics = {
 const KEEP_DAYS = 62;
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_SESSIONS = 200;
+/** '이 브라우저는 관리자·점검용' 표시를 유지하는 쿠키 이름 */
+const DEVICE_COOKIE = "admin_device";
+const DEVICE_COOKIE_DAYS = 400;
 
 const BOT_RE =
   /bot|crawl|spider|slurp|preview|headless|monitor|uptime|pingdom|gtmetrix|lighthouse|curl|wget|python-requests|python-urllib|go-http-client|node-fetch|axios|okhttp|facebookexternalhit|kakaotalk-scrap|yeti|daumoa|bingpreview|google-inspection|adsbot|mediapartners/i;
+/** 자동 점검용(절전 방지 크론·모니터링 스크립트) User-Agent 표시 */
+const AUTO_CHECK_RE = /pickle|keepalive|render[-_ ]?check|healthcheck|statuscake|freshping|updown|site24x7/i;
+
+type TrafficKind = "customer" | "admin" | "auto";
+
+/** 요청 하나가 처리되는 동안 '이 요청이 누구의 것인지'를 기억합니다(기능 이용 집계 분리용). */
+const trafficContext = new AsyncLocalStorage<TrafficKind>();
 
 /** 한국 시간(Asia/Seoul) 기준 날짜 키 */
 export function kstDateKey(offsetDays = 0, now = new Date()): string {
@@ -87,10 +119,23 @@ function isPageView(req: Request): boolean {
   return accept.includes("text/html") || accept === "" || accept === "*/*";
 }
 
-function isBot(req: Request): boolean {
-  const ua = String(req.headers["user-agent"] || "");
-  if (!ua) return true;
-  return BOT_RE.test(ua);
+function parseCookies(req: Request): Record<string, string> {
+  const out: Record<string, string> = {};
+  const raw = String(req.headers.cookie || "");
+  for (const part of raw.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx < 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) {
+      try {
+        out[k] = decodeURIComponent(v);
+      } catch {
+        out[k] = v;
+      }
+    }
+  }
+  return out;
 }
 
 function nowIso(): string {
@@ -103,6 +148,17 @@ function totalHits(days: Record<string, DayRecord> | undefined): number {
   return total;
 }
 
+function pushUnique(list: string[], hash: string, limit = 20000): void {
+  if (!list.includes(hash)) {
+    list.push(hash);
+    if (list.length > limit) list.splice(0, list.length - limit);
+  }
+}
+
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value) ? (value as unknown[]).filter((v): v is string => typeof v === "string") : [];
+}
+
 /** 외부 저장소에서 읽은 스냅샷을 안전한 모양으로 정리합니다. */
 function pickRemoteStore(raw: unknown, fallbackSalt: string): Store | null {
   const rec = asRecord(raw);
@@ -111,20 +167,60 @@ function pickRemoteStore(raw: unknown, fallbackSalt: string): Store | null {
   const days: Record<string, DayRecord> = {};
   for (const [key, value] of Object.entries(daysRaw)) {
     const day = asRecord(value);
-    days[key] = {
+    const pick: DayRecord = {
       hits: Number(day.hits) || 0,
-      visitors: Array.isArray(day.visitors)
-        ? (day.visitors as unknown[]).filter((v): v is string => typeof v === "string")
-        : [],
+      visitors: stringArray(day.visitors),
       events: mergeCountObjects({}, asRecord(day.events)),
     };
+    if (day.customerHits !== undefined || day.customerVisitors !== undefined) {
+      pick.customerHits = Number(day.customerHits) || 0;
+      pick.customerVisitors = stringArray(day.customerVisitors);
+    }
+    if (day.adminHits !== undefined || day.adminVisitors !== undefined) {
+      pick.adminHits = Number(day.adminHits) || 0;
+      pick.adminVisitors = stringArray(day.adminVisitors);
+    }
+    if (day.autoHits !== undefined || day.autoVisitors !== undefined) {
+      pick.autoHits = Number(day.autoHits) || 0;
+      pick.autoVisitors = stringArray(day.autoVisitors);
+    }
+    if (day.internalEvents !== undefined) {
+      pick.internalEvents = mergeCountObjects({}, asRecord(day.internalEvents));
+    }
+    days[key] = pick;
   }
   return {
     salt:
       typeof rec.salt === "string" && rec.salt.length >= 8 ? rec.salt : fallbackSalt,
     startedAt: typeof rec.startedAt === "string" ? rec.startedAt : nowIso(),
+    splitStartedAt: typeof rec.splitStartedAt === "string" ? rec.splitStartedAt : undefined,
     days,
   };
+}
+
+/** 두 날짜 기록을 합칩니다(분리 집계 값도 함께). */
+function mergeDayRecord(localDay: DayRecord, remoteDay: DayRecord): DayRecord {
+  const merged: DayRecord = {
+    hits: Math.max(Number(localDay.hits) || 0, remoteDay.hits),
+    visitors: mergeStringSets(localDay.visitors, remoteDay.visitors, 20000),
+    events: mergeCountObjects(localDay.events, remoteDay.events),
+  };
+  const mergePart = (key: "customer" | "admin" | "auto") => {
+    const lh = (localDay as any)[`${key}Hits`];
+    const rh = (remoteDay as any)[`${key}Hits`];
+    const lv = (localDay as any)[`${key}Visitors`];
+    const rv = (remoteDay as any)[`${key}Visitors`];
+    if (lh === undefined && rh === undefined && lv === undefined && rv === undefined) return;
+    (merged as any)[`${key}Hits`] = Math.max(Number(lh) || 0, Number(rh) || 0);
+    (merged as any)[`${key}Visitors`] = mergeStringSets(lv, rv, 20000);
+  };
+  mergePart("customer");
+  mergePart("admin");
+  mergePart("auto");
+  if (localDay.internalEvents || remoteDay.internalEvents) {
+    merged.internalEvents = mergeCountObjects(localDay.internalEvents, remoteDay.internalEvents);
+  }
+  return merged;
 }
 
 /**
@@ -147,21 +243,22 @@ function mergeAnalyticsStore(local: Store, raw: unknown): Store | null {
       days[key] = remoteDay;
       continue;
     }
-    days[key] = {
-      hits: Math.max(Number(localDay.hits) || 0, remoteDay.hits),
-      visitors: mergeStringSets(localDay.visitors, remoteDay.visitors, 20000),
-      events: mergeCountObjects(localDay.events, remoteDay.events),
-    };
+    days[key] = mergeDayRecord(localDay, remoteDay);
   }
   const keys = Object.keys(days).sort();
   while (keys.length > KEEP_DAYS) {
     const oldest = keys.shift();
     if (oldest) delete days[oldest];
   }
+  const splitA = remote.splitStartedAt;
+  const splitB = local.splitStartedAt;
+  const splitStartedAt =
+    splitA && splitB ? (splitA < splitB ? splitA : splitB) : splitA || splitB;
   return {
     salt: local.salt,
     startedAt:
       remote.startedAt && remote.startedAt < local.startedAt ? remote.startedAt : local.startedAt,
+    splitStartedAt,
     days,
   };
 }
@@ -183,7 +280,12 @@ export function createAdminAnalytics(
     process.env.ANALYTICS_FILE ||
     path.join(process.cwd(), "data", "analytics.json");
 
-  let store: Store = { salt: crypto.randomBytes(16).toString("hex"), startedAt: nowIso(), days: {} };
+  let store: Store = {
+    salt: crypto.randomBytes(16).toString("hex"),
+    startedAt: nowIso(),
+    splitStartedAt: nowIso(),
+    days: {},
+  };
   let dirty = false;
 
   try {
@@ -193,6 +295,8 @@ export function createAdminAnalytics(
         store = {
           salt: typeof raw.salt === "string" && raw.salt.length >= 8 ? raw.salt : store.salt,
           startedAt: typeof raw.startedAt === "string" ? raw.startedAt : store.startedAt,
+          splitStartedAt:
+            typeof raw.splitStartedAt === "string" ? raw.splitStartedAt : store.splitStartedAt,
           days: raw.days,
         };
       }
@@ -200,6 +304,7 @@ export function createAdminAnalytics(
   } catch (err) {
     console.warn("[admin-analytics] 기존 통계 파일을 읽지 못했습니다:", (err as Error)?.message);
   }
+  if (!store.splitStartedAt) store.splitStartedAt = nowIso();
 
   const persist = () => {
     if (!dirty) return;
@@ -218,12 +323,18 @@ export function createAdminAnalytics(
   const sync: StatsSync = startStatsSync({
     site: options.site || "unknown",
     label: "[admin-analytics]",
-    getPayload: () => ({ salt: store.salt, startedAt: store.startedAt, days: store.days }),
+    getPayload: () => ({
+      salt: store.salt,
+      startedAt: store.startedAt,
+      splitStartedAt: store.splitStartedAt,
+      days: store.days,
+    }),
     onRemote: (payload) => {
       const merged = mergeAnalyticsStore(store, payload);
       if (!merged) return;
       store.salt = merged.salt;
       store.startedAt = merged.startedAt;
+      store.splitStartedAt = merged.splitStartedAt || store.splitStartedAt;
       store.days = merged.days;
       dirty = true;
     },
@@ -246,37 +357,68 @@ export function createAdminAnalytics(
     return store.days[key];
   };
 
-  const recordEvent = (name: string) => {
+  const recordEvent = (name: string, kind: TrafficKind = trafficContext.getStore() || "customer") => {
     try {
       const day = dayFor(kstDateKey());
-      day.events[name] = (day.events[name] || 0) + 1;
+      if (kind === "customer") {
+        day.events[name] = (day.events[name] || 0) + 1;
+      } else {
+        const bucket = (day.internalEvents = day.internalEvents || {});
+        bucket[name] = (bucket[name] || 0) + 1;
+      }
       dirty = true;
     } catch {
       /* 통계 집계 실패가 서비스 요청을 막지 않게 한다 */
     }
   };
 
-  // ── 페이지 방문 집계 ─────────────────────────────────────────
+  const visitorHashFor = (req: Request) =>
+    crypto
+      .createHash("sha256")
+      .update(`${store.salt}|${kstDateKey()}|${clientIp(req)}`)
+      .digest("hex")
+      .slice(0, 20);
+
+  /** 이 요청이 순수 외부 고객 / 관리자·점검(사람) / 자동 점검·봇 중 무엇인지 판별합니다. */
+  const classify = (req: Request): TrafficKind => {
+    if (String(req.headers["x-internal-audit"] || "").trim() === "1") return "admin";
+    const ua = String(req.headers["user-agent"] || "");
+    if (!ua) return "auto";
+    if (BOT_RE.test(ua) || AUTO_CHECK_RE.test(ua)) return "auto";
+    const cookies = parseCookies(req);
+    if (cookies[DEVICE_COOKIE] === "1" || cookies[cookieName]) return "admin";
+    return "customer";
+  };
+
+  // ── 페이지 방문 집계(고객 / 관리자·점검 / 자동 분리) ─────────────
   app.use((req: Request, _res: Response, next: NextFunction) => {
+    let kind: TrafficKind = "customer";
     try {
-      if (isPageView(req) && !isBot(req)) {
+      kind = classify(req);
+      if (isPageView(req)) {
         const day = dayFor(kstDateKey());
-        day.hits += 1;
-        const visitorHash = crypto
-          .createHash("sha256")
-          .update(`${store.salt}|${kstDateKey()}|${clientIp(req)}`)
-          .digest("hex")
-          .slice(0, 20);
-        if (!day.visitors.includes(visitorHash)) {
-          day.visitors.push(visitorHash);
-          if (day.visitors.length > 20000) day.visitors = day.visitors.slice(-20000);
+        const visitorHash = visitorHashFor(req);
+        if (kind === "auto") {
+          day.autoHits = (Number(day.autoHits) || 0) + 1;
+          pushUnique((day.autoVisitors = day.autoVisitors || []), visitorHash);
+        } else if (kind === "admin") {
+          day.adminHits = (Number(day.adminHits) || 0) + 1;
+          pushUnique((day.adminVisitors = day.adminVisitors || []), visitorHash);
+          day.hits += 1;
+          pushUnique(day.visitors, visitorHash);
+        } else {
+          day.customerHits = (Number(day.customerHits) || 0) + 1;
+          pushUnique((day.customerVisitors = day.customerVisitors || []), visitorHash);
+          day.hits += 1;
+          pushUnique(day.visitors, visitorHash);
         }
         dirty = true;
       }
     } catch {
       /* ignore */
     }
-    next();
+    // 이 요청 동안 일어난 기능 이용(analytics.event)도 같은 분류로 셉니다.
+    trafficContext.run(kind, next);
   });
 
   setInterval(persist, 20000).unref?.();
@@ -309,19 +451,6 @@ export function createAdminAnalytics(
     return crypto.timingSafeEqual(a, b);
   };
 
-  const parseCookies = (req: Request): Record<string, string> => {
-    const out: Record<string, string> = {};
-    const raw = String(req.headers.cookie || "");
-    for (const part of raw.split(";")) {
-      const idx = part.indexOf("=");
-      if (idx < 0) continue;
-      const k = part.slice(0, idx).trim();
-      const v = part.slice(idx + 1).trim();
-      if (k) out[k] = decodeURIComponent(v);
-    }
-    return out;
-  };
-
   const isAuthed = (req: Request): boolean => {
     const token = parseCookies(req)[cookieName];
     if (!token) return false;
@@ -334,26 +463,50 @@ export function createAdminAnalytics(
     return true;
   };
 
-  const setCookie = (req: Request, res: Response, token: string) => {
+  const appendCookie = (req: Request, res: Response, cookie: string) => {
     const secure =
       String(req.headers["x-forwarded-proto"] || "").includes("https") || (req as any).secure === true;
-    const parts = [
-      `${cookieName}=${token}`,
-      "Path=/",
-      "HttpOnly",
-      "SameSite=Lax",
-      `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
-    ];
-    if (secure) parts.push("Secure");
-    res.setHeader("Set-Cookie", parts.join("; "));
+    res.append("Set-Cookie", secure ? `${cookie}; Secure` : cookie);
+  };
+
+  const setCookie = (req: Request, res: Response, token: string) => {
+    appendCookie(
+      req,
+      res,
+      `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
+    );
   };
 
   const clearCookie = (req: Request, res: Response) => {
-    const secure =
-      String(req.headers["x-forwarded-proto"] || "").includes("https") || (req as any).secure === true;
-    const parts = [`${cookieName}=`, "Path=/", "HttpOnly", "SameSite=Lax", "Max-Age=0"];
-    if (secure) parts.push("Secure");
-    res.setHeader("Set-Cookie", parts.join("; "));
+    appendCookie(req, res, `${cookieName}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  };
+
+  /** '이 브라우저는 관리자·점검용' 표시를 켜고 끕니다(화면에서도 읽을 수 있게 HttpOnly 아님). */
+  const setDeviceCookie = (req: Request, res: Response, on: boolean) => {
+    const maxAge = on ? DEVICE_COOKIE_DAYS * 24 * 60 * 60 : 0;
+    appendCookie(req, res, `${DEVICE_COOKIE}=${on ? "1" : ""}; Path=/; SameSite=Lax; Max-Age=${maxAge}`);
+  };
+
+  /**
+   * 방금 이 브라우저의 첫 페이지 접속이 '고객'으로 세어졌다면 오늘 몫을 관리자·점검으로 옮깁니다.
+   * (하루 한 번만 — 같은 기기에서 다시 부르면 숫자가 줄지 않게)
+   */
+  const moveTodaysHitToInternal = (req: Request, res: Response) => {
+    const todayKey = kstDateKey();
+    const already = parseCookies(req)[`${DEVICE_COOKIE}_moved`];
+    if (already === todayKey) return;
+    const day = store.days[todayKey];
+    if (!day) return;
+    const visitorHash = visitorHashFor(req);
+    const idx = (day.customerVisitors || []).indexOf(visitorHash);
+    if (idx >= 0 && (Number(day.customerHits) || 0) > 0) {
+      day.customerVisitors!.splice(idx, 1);
+      day.customerHits = Math.max(0, (Number(day.customerHits) || 0) - 1);
+      day.adminHits = (Number(day.adminHits) || 0) + 1;
+      pushUnique((day.adminVisitors = day.adminVisitors || []), visitorHash);
+      dirty = true;
+    }
+    appendCookie(req, res, `${DEVICE_COOKIE}_moved=${todayKey}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`);
   };
 
   const requireAdmin = (req: Request, res: Response, next: NextFunction) => {
@@ -402,6 +555,9 @@ export function createAdminAnalytics(
     }
     sessions.set(token, Date.now() + SESSION_TTL_MS);
     setCookie(req, res, token);
+    // 로그인한 브라우저는 #admin 밖의 일반 페이지 접속도 '관리자·점검'으로 셉니다.
+    setDeviceCookie(req, res, true);
+    moveTodaysHitToInternal(req, res);
     res.json({ ok: true, site: siteTitle });
   });
 
@@ -416,7 +572,10 @@ export function createAdminAnalytics(
       return;
     }
     if (!envPassword()) {
-      res.status(503).json({ ok: false, error: "서버에 관리자 비밀번호(ADMIN_PASSWORD)가 아직 설정되지 않았습니다." });
+      res.status(503).json({
+        ok: false,
+        error: "서버에 관리자 비밀번호(ADMIN_PASSWORD)가 아직 설정되지 않았습니다.",
+      });
       return;
     }
     const candidate = typeof req.body?.password === "string" ? req.body.password : "";
@@ -431,6 +590,18 @@ export function createAdminAnalytics(
     res.json({ ok: true });
   });
 
+  /**
+   * #admin 화면을 연 브라우저를 '관리자·점검'으로 표시/해제합니다.
+   * - 로그인 전(#admin 첫 화면)에도 부를 수 있습니다. 이 브라우저의 집계에만 영향을 줍니다.
+   */
+  app.post("/api/admin/device", (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    const internal = req.body?.internal !== false;
+    setDeviceCookie(req, res, internal);
+    if (internal) moveTodaysHitToInternal(req, res);
+    res.json({ ok: true, internal });
+  });
+
   app.post("/api/admin/logout", (req: Request, res: Response) => {
     const token = parseCookies(req)[cookieName];
     if (token) sessions.delete(token);
@@ -441,17 +612,61 @@ export function createAdminAnalytics(
   app.get("/api/admin/stats", requireAdmin, (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
     const today = kstDateKey();
+
+    type Totals = { visitors: number; hits: number };
+    const pickPart = (key: string, part: "customer" | "admin" | "auto"): Totals => {
+      const day = store.days[key];
+      if (!day) return { visitors: 0, hits: 0 };
+      const list =
+        part === "customer"
+          ? day.customerVisitors
+          : part === "admin"
+            ? day.adminVisitors
+            : day.autoVisitors;
+      const hits =
+        part === "customer" ? day.customerHits : part === "admin" ? day.adminHits : day.autoHits;
+      return { visitors: list ? list.length : 0, hits: Number(hits) || 0 };
+    };
+    /** 여러 날을 더합니다(기존 화면과 같은 '일별 방문자 합' 방식). */
+    const sumPart = (keys: string[], part: "customer" | "admin" | "auto"): Totals => {
+      let visitors = 0;
+      let hits = 0;
+      for (const key of keys) {
+        const t = pickPart(key, part);
+        visitors += t.visitors;
+        hits += t.hits;
+      }
+      return { visitors, hits };
+    };
+    const dayKeys = (n: number) => Array.from({ length: n }, (_, i) => kstDateKey(-i));
+
     const pick = (key: string) => {
       const day = store.days[key];
+      const split = Boolean(
+        day &&
+          (day.customerHits !== undefined ||
+            day.customerVisitors !== undefined ||
+            day.adminHits !== undefined ||
+            day.autoHits !== undefined),
+      );
       return {
         date: key,
         visitors: day ? day.visitors.length : 0,
         hits: day ? day.hits : 0,
         events: day ? day.events : {},
+        /** 분리 집계가 있는 날인지(없으면 '기존 합산') */
+        split,
+        customer: pickPart(key, "customer"),
+        internal: {
+          visitors: pickPart(key, "admin").visitors + pickPart(key, "auto").visitors,
+          hits: pickPart(key, "admin").hits + pickPart(key, "auto").hits,
+        },
+        admin: pickPart(key, "admin"),
+        auto: pickPart(key, "auto"),
       };
     };
 
-    const days: Array<{ date: string; visitors: number; hits: number; events: Record<string, number> }> = [];
+    const days: Array<ReturnType<typeof pick>> = [];
     for (let i = 13; i >= 0; i -= 1) days.push(pick(kstDateKey(-i)));
 
     const monthKeys: string[] = [];
@@ -465,31 +680,72 @@ export function createAdminAnalytics(
       }, 0);
 
     const eventTotals: Record<string, number> = {};
+    const internalEventTotals: Record<string, number> = {};
     for (const key of Object.keys(store.days).sort().slice(-30)) {
       const day = store.days[key];
       for (const [name, count] of Object.entries(day.events || {})) {
         eventTotals[name] = (eventTotals[name] || 0) + count;
       }
+      for (const [name, count] of Object.entries(day.internalEvents || {})) {
+        internalEventTotals[name] = (internalEventTotals[name] || 0) + count;
+      }
     }
 
     const allKeys = Object.keys(store.days).sort();
+    const splitDayKey = store.splitStartedAt ? kstDateKey(0, new Date(store.splitStartedAt)) : today;
+    const legacyKeys = allKeys.filter((key) => key < splitDayKey);
+    const legacy = {
+      visitors: legacyKeys.reduce((acc, key) => acc + (store.days[key]?.visitors.length || 0), 0),
+      hits: legacyKeys.reduce((acc, key) => acc + (Number(store.days[key]?.hits) || 0), 0),
+      days: legacyKeys.length,
+    };
+
     res.json({
       ok: true,
       site: siteTitle,
       serverTimeKst: new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().replace("Z", "+09:00"),
       today: pick(today),
       yesterday: pick(kstDateKey(-1)),
-      last7: { visitors: sum(Array.from({ length: 7 }, (_, i) => kstDateKey(-i)), "visitors"), hits: sum(Array.from({ length: 7 }, (_, i) => kstDateKey(-i)), "hits") },
+      last7: { visitors: sum(dayKeys(7), "visitors"), hits: sum(dayKeys(7), "hits") },
       last30: { visitors: sum(monthKeys, "visitors"), hits: sum(monthKeys, "hits") },
       allTime: {
         visitors: sum(allKeys, "visitors"),
         hits: sum(allKeys, "hits"),
         firstRecordDate: allKeys[0] || today,
       },
+      /** 순수 외부 고객 */
+      customer: {
+        today: pickPart(today, "customer"),
+        yesterday: pickPart(kstDateKey(-1), "customer"),
+        last7: sumPart(dayKeys(7), "customer"),
+        last30: sumPart(monthKeys, "customer"),
+        allTime: sumPart(allKeys, "customer"),
+      },
+      /** 관리자·점검(사람 + 자동 점검·봇) */
+      internal: {
+        today: pickPart(today, "admin"),
+        yesterday: pickPart(kstDateKey(-1), "admin"),
+        last7: sumPart(dayKeys(7), "admin"),
+        last30: sumPart(monthKeys, "admin"),
+        allTime: sumPart(allKeys, "admin"),
+        auto: {
+          today: pickPart(today, "auto"),
+          yesterday: pickPart(kstDateKey(-1), "auto"),
+          last7: sumPart(dayKeys(7), "auto"),
+          last30: sumPart(monthKeys, "auto"),
+        },
+      },
+      legacy,
+      splitStartedAt: store.splitStartedAt || null,
+      /** 이 브라우저가 관리자 기기로 표시돼 있는지 */
+      deviceMarked: parseCookies(req)[DEVICE_COOKIE] === "1",
       days,
       eventTotals,
+      internalEventTotals,
       startedAt: store.startedAt,
-      note: "모든 수치가 외부 저장소에 영구 누적 저장됩니다. 서버가 다시 시작되거나 다시 배포되어도 유지됩니다.",
+      note:
+        "2026-12-12부터 순수 외부 고객과 관리자·점검(사장님·사과·자동 점검)을 나눠 셉니다. " +
+        "분리 이전 날짜는 나누기 전 기록이라 '기존 합산'으로 표시됩니다. 모든 수치는 외부 저장소에 영구 저장되어 재배포해도 유지됩니다.",
       storage: sync.status(),
     });
   });
@@ -521,7 +777,11 @@ export function createAdminAnalytics(
 
   app.get("/api/admin/whoami", (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
-    res.json({ ok: true, authenticated: isAuthed(req) });
+    res.json({
+      ok: true,
+      authenticated: isAuthed(req),
+      deviceMarked: parseCookies(req)[DEVICE_COOKIE] === "1",
+    });
   });
 
   return {
