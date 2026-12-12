@@ -6144,6 +6144,11 @@ export default function App() {
                   )}
                 </button>
               )}
+
+              {/* 외부 AI 전송 안내 */}
+              <p className="text-[10px] leading-relaxed text-[#5F574F] font-medium text-center break-keep px-1">
+                ※ 3D 건축 이미지 생성 시 입력하신 설계 요청 문구는 외부 AI 서비스(Google Gemini · Cloudflare Workers AI)로 전송·처리됩니다.
+              </p>
             </div>
 
             {/* Error Container */}
@@ -6755,6 +6760,9 @@ export default function App() {
           <span className="text-[#064E3B] font-bold">표준품셈 기준 내장 단가표 (실시간 연동 아님)</span>
         </div>
         <div className="text-[10px] text-[#302B26] font-medium">© 2026 건축도면 자동설계 (SMART BLUEPRINT ESTIMATE). All rights reserved.</div>
+        <div className="text-[10px] text-[#5F574F] font-medium text-center leading-relaxed break-keep px-2">
+          ※ 3D 건축 이미지 생성 시 입력하신 설계 요청 문구는 외부 AI 서비스(Google Gemini · Cloudflare Workers AI)로 전송·처리됩니다.
+        </div>
       </footer>
     </main>
 
