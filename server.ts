@@ -150,49 +150,112 @@ function parseBuildingPromptFallback(prompt: string, refImage?: string) {
   const p = prompt || "";
   const lower = p.toLowerCase();
 
-  // 1. Extract site area (대지 면적)
-  let siteAreaPyeong = 200;
-  const siteMatches = [
-    p.match(/(\d+(?:\.\d+)?)\s*평(?:의)?\s*(?:대지|부지|토지|땅)/),
-    p.match(/(?:대지|부지|토지|땅)\s*(?:면적)?\s*(\d+(?:\.\d+)?)\s*평/),
-    p.match(/대지\s*(\d+(?:\.\d+)?)/),
-    p.match(/(\d+(?:\.\d+)?)\s*평/)
-  ];
-  for (const m of siteMatches) {
-    if (m && m[1]) {
-      const val = parseFloat(m[1]);
-      if (val > 0) {
-        siteAreaPyeong = val;
-        break;
+  // 1. 층수 — 지상/지하를 구분해서 읽는다. ("지하 1층, 지상 3층" → 지상 3 / 지하 1)
+  const countNum = (raw: string) => parseFloat(String(raw).replace(/,/g, ""));
+  let floorsAbove: number | null = null;
+  let floorsBelow: number | null = null;
+
+  const belowMatch = p.match(/지하\s*(\d+)\s*(?:개)?\s*층/);
+  if (belowMatch) floorsBelow = Math.min(50, Math.max(0, parseInt(belowMatch[1], 10)));
+
+  const aboveMatch = p.match(/지상\s*(\d+)\s*(?:개)?\s*층/);
+  if (aboveMatch) floorsAbove = Math.min(100, Math.max(1, parseInt(aboveMatch[1], 10)));
+
+  if (floorsAbove === null) {
+    // 지하 층수를 지운 뒤 남은 첫 "N층"을 지상 층수로 본다.
+    const withoutBasement = p.replace(/지하\s*\d+\s*(?:개)?\s*층/g, " ");
+    const anyFloor = withoutBasement.match(/(\d+)\s*(?:개)?\s*층/);
+    if (anyFloor) floorsAbove = Math.min(100, Math.max(1, parseInt(anyFloor[1], 10)));
+    else if (lower.includes("단층") || lower.includes("한층") || lower.includes("한 층")) floorsAbove = 1;
+  }
+
+  const floors = floorsAbove ?? 2;
+  const basementFloors = floorsBelow ?? 0;
+
+  // 2. 면적 — 숫자+단위를 훑어 가장 가까운 말(대지/바닥/연면적)에 붙인다.
+  //    "200평 대지에 100평 바닥"처럼 숫자가 말 앞뒤 어디에도 올 수 있어 거리로 판단한다.
+  const areaKeyOf = (text: string, numStart: number, numEnd: number): "site" | "foot" | "total" | null => {
+    const groups: Array<{ rx: RegExp; key: "site" | "foot" | "total" }> = [
+      { rx: /대지|부지|토지|땅|site/gi, key: "site" },
+      { rx: /연면적/gi, key: "total" },
+      { rx: /바닥\s*면적|바닥\s*평수|바닥|건평|건축\s*면적|한\s*층|층\s*면적/gi, key: "foot" },
+    ];
+    let best: { key: "site" | "foot" | "total"; dist: number } | null = null;
+    for (const g of groups) {
+      g.rx.lastIndex = 0;
+      let mm: RegExpExecArray | null;
+      while ((mm = g.rx.exec(text))) {
+        const kStart = mm.index;
+        const kEnd = mm.index + mm[0].length;
+        const dist = kEnd <= numStart ? numStart - kEnd : (kStart >= numEnd ? kStart - numEnd : 0);
+        if (dist <= 14 && (!best || dist < best.dist)) best = { key: g.key, dist };
       }
+    }
+    return best ? best.key : null;
+  };
+
+  let siteAreaPyeong: number | null = null;
+  let siteAreaSqm = 0;
+  let footprintAreaPyeong: number | null = null;
+  let footprintAreaSqm = 0;
+  let totalFloorAreaPyeong: number | null = null;
+  let totalFloorAreaSqmExplicit = 0;
+  let looseAreaPyeong: number | null = null;
+  let looseAreaSqm = 0;
+
+  const areaRx = /(\d[\d,]*(?:\.\d+)?)\s*(평|㎡|m2|m²|제곱미터)/g;
+  let areaMatch: RegExpExecArray | null;
+  while ((areaMatch = areaRx.exec(p))) {
+    const val = countNum(areaMatch[1]);
+    if (!(val > 0)) continue;
+    const isPyeong = areaMatch[2] === "평";
+    const pyeongVal = isPyeong ? val : val / 3.3058;
+    const sqmVal = isPyeong ? val * 3.3058 : val;
+    const key = areaKeyOf(p, areaMatch.index, areaMatch.index + areaMatch[0].length);
+    if (key === "site" && siteAreaPyeong === null && siteAreaSqm === 0) {
+      if (isPyeong) siteAreaPyeong = val; else siteAreaSqm = val;
+    } else if (key === "foot" && footprintAreaPyeong === null && footprintAreaSqm === 0) {
+      if (isPyeong) footprintAreaPyeong = val; else footprintAreaSqm = val;
+    } else if (key === "total" && totalFloorAreaPyeong === null && totalFloorAreaSqmExplicit === 0) {
+      if (isPyeong) totalFloorAreaPyeong = val; else totalFloorAreaSqmExplicit = val;
+    } else if (key === null && looseAreaPyeong === null && looseAreaSqm === 0) {
+      if (isPyeong) looseAreaPyeong = val; else looseAreaSqm = val;
+    }
+    // 같은 종류가 이미 채워졌으면 두 번째 숫자(예: 연면적·층별 면적)는 무시한다.
+    if (siteAreaPyeong === null && looseAreaPyeong !== null) {
+      // 아래에서 바닥면적으로 승격한다.
     }
   }
 
-  // 2. Extract floors (층수)
-  let floors = 2;
-  const floorMatch = p.match(/(\d+)\s*층/);
-  if (floorMatch) {
-    floors = Math.max(1, Math.min(100, parseInt(floorMatch[1], 10)));
-  } else if (lower.includes("단층") || lower.includes("1층")) {
-    floors = 1;
+  // 어느 말에도 붙지 않은 숫자는 바닥면적으로 본다. ("아파트 30평" 같은 표현)
+  if (footprintAreaPyeong === null && footprintAreaSqm === 0 && (looseAreaPyeong !== null || looseAreaSqm > 0)) {
+    if (looseAreaPyeong !== null) footprintAreaPyeong = looseAreaPyeong; else footprintAreaSqm = looseAreaSqm;
   }
 
-  // 3. Extract footprint / floor area (바닥평수, 건축면적, 연면적)
-  let footprintAreaPyeong = Math.round(siteAreaPyeong * 0.5);
-  const floorAreaMatches = [
-    p.match(/(?:바닥평수|바닥면적|건축면적|바닥)\s*(?:약)?\s*(\d+(?:\.\d+)?)\s*평/),
-    p.match(/(\d+(?:\.\d+)?)\s*평(?:의)?\s*(?:바닥평수|바닥면적|건축면적|바닥)/),
-    p.match(/연면적\s*(?:약)?\s*(\d+(?:\.\d+)?)\s*평/)
-  ];
-  for (const m of floorAreaMatches) {
-    if (m && m[1]) {
-      const val = parseFloat(m[1]);
-      if (val > 0) {
-        footprintAreaPyeong = val;
-        break;
-      }
-    }
+  // 연면적만 말했으면 1층 바닥면적으로 환산한다.
+  if (footprintAreaPyeong === null && footprintAreaSqm === 0) {
+    const totalLevelsForArea = Math.max(1, floors + basementFloors);
+    if (totalFloorAreaPyeong && totalFloorAreaPyeong > 0) footprintAreaPyeong = totalFloorAreaPyeong / totalLevelsForArea;
+    else if (totalFloorAreaSqmExplicit > 0) footprintAreaSqm = totalFloorAreaSqmExplicit / totalLevelsForArea;
   }
+
+  const siteExplicit = siteAreaPyeong !== null || siteAreaSqm > 0;
+  const footprintExplicit = footprintAreaPyeong !== null || footprintAreaSqm > 0;
+  const aboveExplicit = floorsAbove !== null;
+  const belowExplicit = floorsBelow !== null;
+
+  // 대지·바닥 중 하나만 말했으면 건폐율 50% 기준으로 나머지를 채운다.
+  if (!siteExplicit) {
+    const footRef = footprintAreaPyeong ?? (footprintAreaSqm > 0 ? footprintAreaSqm / 3.3058 : null);
+    siteAreaPyeong = footRef && footRef > 0 ? Math.round(footRef * 2) : 200;
+  }
+  if (!footprintExplicit) {
+    const siteRef = siteAreaPyeong ?? (siteAreaSqm > 0 ? siteAreaSqm / 3.3058 : 200);
+    footprintAreaPyeong = Math.max(1, Math.round(siteRef * 0.5));
+  }
+
+  siteAreaPyeong = siteAreaPyeong ?? Math.round(siteAreaSqm / 3.3058);
+  footprintAreaPyeong = footprintAreaPyeong ?? Math.round(footprintAreaSqm / 3.3058);
 
   // 4. Style & Building Type Detection
   let architecturalStyle = "modern";
@@ -212,6 +275,12 @@ function parseBuildingPromptFallback(prompt: string, refImage?: string) {
   } else if (lower.includes("오피스텔") || lower.includes("원룸")) {
     architecturalStyle = "modern";
     buildingType = "오피스텔";
+  } else if (lower.includes("근린") || lower.includes("근생")) {
+    architecturalStyle = "modern";
+    buildingType = "근린생활시설";
+  } else if (lower.includes("상가") || lower.includes("상업")) {
+    architecturalStyle = "modern";
+    buildingType = "상가";
   } else if (lower.includes("주상복합") || lower.includes("아파트")) {
     architecturalStyle = "modern";
     buildingType = "주상복합";
@@ -227,23 +296,27 @@ function parseBuildingPromptFallback(prompt: string, refImage?: string) {
   }
 
   // Unit conversions
-  const siteAreaSqm = Math.round(siteAreaPyeong * 3.3058 * 10) / 10;
-  const footprintAreaSqm = Math.round(footprintAreaPyeong * 3.3058 * 10) / 10;
-  const totalFloorAreaSqm = Math.round(footprintAreaSqm * floors * 10) / 10;
-  const bcr = Math.round((footprintAreaPyeong / siteAreaPyeong) * 100);
-  const far = Math.round((totalFloorAreaSqm / siteAreaSqm) * 100);
+  const siteAreaSqmFinal = siteAreaSqm > 0 ? Math.round(siteAreaSqm * 10) / 10 : Math.round(siteAreaPyeong * 3.3058 * 10) / 10;
+  const footprintAreaSqmFinal = footprintAreaSqm > 0 ? Math.round(footprintAreaSqm * 10) / 10 : Math.round(footprintAreaPyeong * 3.3058 * 10) / 10;
+  const totalLevels = Math.max(1, floors + basementFloors);
+  const totalFloorAreaSqm = Math.round(footprintAreaSqmFinal * totalLevels * 10) / 10;
+  const bcr = Math.round((footprintAreaSqmFinal / Math.max(1, siteAreaSqmFinal)) * 100);
+  const far = Math.round((totalFloorAreaSqm / Math.max(1, siteAreaSqmFinal)) * 100);
+  const floorLabel = basementFloors > 0 ? `지상 ${floors}층 / 지하 ${basementFloors}층` : `지상 ${floors}층`;
+  siteAreaSqm = siteAreaSqmFinal;
+  footprintAreaSqm = footprintAreaSqmFinal;
 
   let explanation = "";
   if (isHanok) {
     explanation = `[2026 표준건축 AI 일체형 설계안: 전통 한옥 맞춤 기획]
-• 대지면적: ${siteAreaPyeong}평 (${siteAreaSqm}㎡) | 바닥면적: ${footprintAreaPyeong}평 (${footprintAreaSqm}㎡) | 층수: ${floors}층 | 총 연면적: ${totalFloorAreaSqm}㎡ (약 ${Math.round(totalFloorAreaSqm / 3.3058)}평)
+• 대지면적: ${siteAreaPyeong}평 (${siteAreaSqm}㎡) | 바닥면적: ${footprintAreaPyeong}평 (${footprintAreaSqm}㎡) | 층수: ${floorLabel} | 총 연면적: ${totalFloorAreaSqm}㎡ (약 ${Math.round(totalFloorAreaSqm / 3.3058)}평)
 • 건폐율: 약 ${bcr}% | 용적률: 약 ${far}%
 • 주요 구조 및 마감: 전통 대목 목구조 기단 배흘림기둥, 한국 전통 팔작지붕 한식기와, 친환경 황토 단열재 및 삼중 단열 시스템 창호 (신한옥 하이브리드 공법).
 • 공간 구상: 1층은 대청마루와 안마당(중정)을 중심으로 한 개방형 순환 동선, ${floors >= 2 ? "2층은 조망형 누각 및 독립 생활 공간으로 배치" : "사계절 채광과 자연 통풍을 극대화한 전통 배산임수 배치"}.
 • 인허가 및 가이드: 지자체 한옥 건축 지원 조례 및 2026 친환경 한옥 지원 혜택 적용 권장.`;
   } else {
     explanation = `[2026 표준건축 AI 일체형 설계안: ${buildingType} 맞춤 기획]
-• 대지면적: ${siteAreaPyeong}평 (${siteAreaSqm}㎡) | 바닥면적: ${footprintAreaPyeong}평 (${footprintAreaSqm}㎡) | 층수: ${floors}층 | 총 연면적: ${totalFloorAreaSqm}㎡ (약 ${Math.round(totalFloorAreaSqm / 3.3058)}평)
+• 대지면적: ${siteAreaPyeong}평 (${siteAreaSqm}㎡) | 바닥면적: ${footprintAreaPyeong}평 (${footprintAreaSqm}㎡) | 층수: ${floorLabel} | 총 연면적: ${totalFloorAreaSqm}㎡ (약 ${Math.round(totalFloorAreaSqm / 3.3058)}평)
 • 건폐율: 약 ${bcr}% | 용적률: 약 ${far}%
 • 주요 구조 및 마감: 철근콘크리트(RC) 라멘 구조, 고효율 Low-E 단열 유리 커튼월 및 내화 석재/알루미늄 복합 패널 외장재.
 • 공간 구상: 내부 기둥을 외곽으로 분산한 무주(Column-Free) 구조로 층별 공간 가변성과 임대·사용 효율 극대화.
@@ -254,15 +327,93 @@ function parseBuildingPromptFallback(prompt: string, refImage?: string) {
     siteAreaPyeong,
     footprintAreaPyeong,
     floors,
+    floorsAbove: floors,
+    floorsBelow: basementFloors,
     siteAreaSqm,
     footprintAreaSqm,
     totalFloorAreaSqm,
     buildingType,
     architecturalStyle,
+    isSiteExplicit: siteExplicit,
+    isFootprintExplicit: footprintExplicit,
+    isAboveExplicit: aboveExplicit,
+    isBelowExplicit: belowExplicit,
     renderingPrompt: `A stunning 3D architectural rendering of a ${floors}-story ${architecturalStyle} ${buildingType}, realistic daylight, architectural photography, 16:9`,
     floorPlanPrompt: `A detailed 2D black and white CAD floor plan blueprint of a ${floors}-story ${architecturalStyle} ${buildingType}, clean flat drafting layout`,
     elevationPrompt: `A detailed 2D black and white CAD front elevation blueprint of a ${floors}-story ${architecturalStyle} ${buildingType}, clean flat architectural lines`,
     explanation
+  };
+}
+
+// 프롬프트에서 읽은 확정 수치와 AI 응답을 하나의 표준 건축물 정보로 합친다.
+// AI 응답은 모양이 제각각(usage / scale.floors / totalArea 등)이므로 모두 받아 준다.
+// 사용자가 문장에 직접 쓴 숫자(대지·바닥·층수)는 AI가 다른 값을 주더라도 문장 쪽을 따른다.
+function buildCanonicalBuildingInfo(parsed: any, aiInfo: any, prompt: string) {
+  const ai = aiInfo && typeof aiInfo === "object" ? aiInfo : {};
+  const scale = (ai.scale && typeof ai.scale === "object") ? ai.scale : {};
+  const aiFloors = (scale.floors && typeof scale.floors === "object") ? scale.floors : (ai.floors && typeof ai.floors === "object" ? ai.floors : {});
+  const aiTotal = (scale.totalArea && typeof scale.totalArea === "object") ? scale.totalArea : (ai.totalArea && typeof ai.totalArea === "object" ? ai.totalArea : {});
+
+  const num = (...candidates: any[]): number | null => {
+    for (const c of candidates) {
+      const v = typeof c === "string" ? parseFloat(c.replace(/,/g, "")) : c;
+      if (typeof v === "number" && isFinite(v) && v > 0) return v;
+    }
+    return null;
+  };
+  const str = (...candidates: any[]): string => {
+    for (const c of candidates) {
+      if (typeof c === "string" && c.trim()) return c.trim();
+    }
+    return "";
+  };
+
+  const aiSiteSqm = num(ai.landArea, ai.siteArea, ai.landAreaSqm, ai.siteAreaSqm, scale.siteArea && scale.siteArea.squareMeters, ai.site && ai.site.squareMeters);
+  const aiSitePyeong = num(ai.landAreaPyeong, ai.siteAreaPyeong, scale.siteArea && scale.siteArea.pyeong);
+  const aiFootSqm = num(ai.buildingArea, ai.footprintArea, ai.buildingAreaSqm, ai.footprintAreaSqm, aiTotal.squareMeters);
+  const aiFootPyeong = num(ai.buildingAreaPyeong, ai.footprintAreaPyeong, aiTotal.pyeong);
+
+  // 면적은 정규식이 읽은 값이 단일 기준. (문장에 없으면 건폐율 50% 기본값으로 이미 계산되어 있다)
+  // AI가 계산해 준 면적은 문장과 어긋날 수 있어 쓰지 않는다.
+  const landArea = Math.round(parsed.siteAreaSqm);
+  const buildingArea = Math.round(parsed.footprintAreaSqm);
+
+  // 층수는 문장에 쓴 값만 믿는다. AI가 말하지 않은 지하층을 지어내면 견적이 틀어진다.
+  const floorsAbove = Math.max(1, parsed.floorsAbove ?? 1);
+  const floorsBelow = Math.max(0, parsed.floorsBelow ?? 0);
+
+  const isHanok = parsed.architecturalStyle === "traditional Korean" || /한옥|전통|기와|고택|목조/.test(prompt || "");
+  // 한국어 라벨만 받는다. ("Commercial building (상가 빌딩)" 같은 영어 섞인 답은 버린다)
+  const hasKorean = (v: any) => typeof v === "string" && /[가-힣]/.test(v) && !/[A-Za-z]{2,}/.test(v);
+
+  const floorHeight = num(ai.floorHeight, ai.floorHeightM) ?? (isHanok ? 4.2 : 3.5);
+  const totalLevels = Math.max(1, floorsAbove + floorsBelow);
+  const buildingHeight = Math.round(totalLevels * floorHeight * 10) / 10;
+  const usage = hasKorean(ai.buildingUsage) ? String(ai.buildingUsage).trim()
+    : hasKorean(ai.buildingType) ? String(ai.buildingType).trim()
+    : parsed.buildingType;
+  const structure = hasKorean(ai.buildingStructure) ? String(ai.buildingStructure).trim()
+    : hasKorean(ai.structure) ? String(ai.structure).trim()
+    : (isHanok ? "전통 목구조 (배흘림기둥)" : "철근콘크리트(RC) 라멘구조");
+  const buildingName = hasKorean(ai.buildingName) ? String(ai.buildingName).trim()
+    : hasKorean(ai.name) ? String(ai.name).trim()
+    : `${usage} 신축 프로젝트`;
+
+  return {
+    buildingName,
+    buildingUsage: usage,
+    buildingStructure: structure,
+    landArea,
+    buildingArea,
+    floorsAbove,
+    floorsBelow,
+    buildingHeight,
+    floorHeight,
+    waterLevel: num(ai.waterLevel, ai.groundWaterLevel) ?? 5,
+    excavationDepth: Math.round((floorsBelow > 0 ? floorsBelow * floorHeight + 1.5 : 1.5) * 10) / 10,
+    foundationThickness: num(ai.foundationThickness) ?? 1000,
+    roofType: hasKorean(ai.roofType) ? String(ai.roofType).trim() : (isHanok ? "전통 한식 토기와 마감" : "평지붕 우레탄 복합방수"),
+    roofArea: Math.round(buildingArea * (isHanok ? 1.25 : 1.1))
   };
 }
 
@@ -600,38 +751,59 @@ app.post("/api/generate-text-quote", async (req, res) => {
       return res.status(400).json({ error: "설계 및 견적 설명 텍스트가 필요합니다." });
     }
 
+    let aiInfo: any = null;
     if (hasGeminiApiKey()) {
       try {
         const response = await generateContentWithFallback({
           contents: [
             {
-              text: `You are an expert construction estimator specializing in South Korean Government Standard construction pricing systems (정부고시가 표준품셈).
-The user wants to generate a detailed estimate based on: "${prompt}".
-Output a JSON object with "items" and "buildingInfo".`
+              text: `You are an expert Korean construction estimator.
+Read the user's request and extract ONLY the building facts it states.
+User request: "${prompt}"
+
+Rules:
+- 건물 용도는 한국어로 짧게 (예: 상가, 근린생활시설, 단독주택, 주상복합, 오피스텔, 창고).
+- 면적은 ㎡ 단위 숫자로. (평으로 말했으면 1평 = 3.3058㎡로 환산)
+- floorsAbove = 지상 층수, floorsBelow = 지하 층수.
+- 사용자가 말하지 않은 값은 추측하지 말고 0으로 둔다.`
             }
           ],
           config: {
             responseMimeType: "application/json",
+            responseSchema: {
+              type: "object",
+              properties: {
+                buildingName: { type: "string" },
+                buildingUsage: { type: "string" },
+                buildingStructure: { type: "string" },
+                landArea: { type: "number" },
+                buildingArea: { type: "number" },
+                floorsAbove: { type: "number" },
+                floorsBelow: { type: "number" },
+                floorHeight: { type: "number" },
+                roofType: { type: "string" }
+              },
+              required: ["buildingUsage"]
+            }
           }
         });
 
         const text = response.text || "{}";
         const cleanedJson = text.replace(/```json/g, "").replace(/```/g, "").trim();
-        const result = JSON.parse(cleanedJson);
-        if (result.items && result.buildingInfo) {
-          return res.json(result);
-        }
+        const result = JSON.parse(cleanedJson || "{}");
+        aiInfo = result && result.buildingInfo ? result.buildingInfo : result;
       } catch (geminiErr) {
-        console.warn("[Text Quote] Gemini failed, calculating standard 2026 estimate:", geminiErr);
+        console.warn("[Text Quote] Gemini extraction failed, using deterministic parser:", geminiErr);
       }
     }
 
-    // High fidelity built-in calculation
+    // 문장에서 읽은 수치(정규식) + AI 해석을 하나의 표준 정보로 합칩니다.
     const parsed = parseBuildingPromptFallback(prompt);
-    const pyeong = parsed.footprintAreaPyeong;
+    const pyeong = Math.max(1, Math.round(parsed.footprintAreaPyeong));
     const floors = parsed.floors;
+    const basementFloors = parsed.floorsBelow ?? 0;
     const isHanok = parsed.architecturalStyle === "traditional Korean";
-    const baseMult = (pyeong / 100) * (floors / 2);
+    const baseMult = (pyeong / 100) * (Math.max(1, floors + basementFloors) / 2);
 
     const items = isHanok ? [
       {
@@ -749,27 +921,22 @@ Output a JSON object with "items" and "buildingInfo".`
       }
     ];
 
-    const buildingInfo = {
-      buildingName: isHanok ? "전통 한옥 설계 프로젝트" : `${parsed.buildingType} 신축 프로젝트`,
-      buildingUsage: parsed.buildingType,
-      buildingStructure: isHanok ? "전통 목구조 (배흘림기둥)" : "철근콘크리트(RC) 라멘구조",
-      landArea: parsed.siteAreaSqm,
-      buildingArea: parsed.footprintAreaSqm,
-      floorsAbove: floors,
-      floorsBelow: 0,
-      buildingHeight: floors * (isHanok ? 4.2 : 3.5),
-      floorHeight: isHanok ? 4.2 : 3.5,
-      waterLevel: 5.0,
-      excavationDepth: 1.5,
-      foundationThickness: 1000,
-      roofType: isHanok ? "전통 한식 토기와 마감" : "평지붕 우레탄 복합방수",
-      roofArea: Math.round(parsed.footprintAreaSqm * 1.15)
-    };
+    const buildingInfo = buildCanonicalBuildingInfo(parsed, aiInfo, prompt);
 
-    return res.json({ items, buildingInfo });
+    return res.json({
+      items,
+      buildingInfo,
+      parsedSpecs: parsed,
+      source: aiInfo ? "ai+rule" : "rule"
+    });
   } catch (error: any) {
     console.error("Text quote generation error:", error);
-    return res.json({ items: [], buildingInfo: {} });
+    try {
+      const parsed = parseBuildingPromptFallback(String(req.body?.prompt || ""));
+      return res.json({ items: [], buildingInfo: buildCanonicalBuildingInfo(parsed, null, String(req.body?.prompt || "")), parsedSpecs: parsed, source: "rule" });
+    } catch (fallbackErr) {
+      return res.json({ items: [], buildingInfo: {} });
+    }
   }
 });
 

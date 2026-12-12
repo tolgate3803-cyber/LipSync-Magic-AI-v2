@@ -778,26 +778,26 @@ export default function App() {
   ]);
 
   const syncSpecsToEstimator = (specsToSync?: any, shouldNavigate: boolean = false, silent: boolean = false) => {
-    const specs = specsToSync || buildGenSpecs || {
-      siteAreaPyeong: 200,
-      footprintAreaPyeong: 120,
-      floors: 2,
-      siteAreaSqm: 661.2,
-      footprintAreaSqm: 396.7,
-      totalFloorAreaSqm: 793.4,
-      buildingType: "전통 한옥",
-      architecturalStyle: "traditional Korean"
-    };
+    if (!specsToSync && !buildGenSpecs) {
+      setSyncNotice({
+        visible: true,
+        message: "ℹ️ 아직 AI 도면 설계 결과가 없습니다. [2번 도면 3D 변환기]에서 건물을 먼저 만들면 그 규격을 그대로 가져옵니다. 지금 입력한 수치는 그대로 둡니다.",
+      });
+      setTimeout(() => setSyncNotice(prev => ({ ...prev, visible: false })), 5000);
+      return;
+    }
+    const specs = specsToSync || buildGenSpecs;
 
     const footprintSqm = Math.round(specs.footprintAreaSqm || 396.7);
     const siteSqm = Math.round(specs.siteAreaSqm || 661.2);
     const pyung = Math.round(specs.footprintAreaPyeong || 120);
     const floors = specs.floors || 2;
+    const belowFloors = typeof specs.floorsBelow === 'number' ? specs.floorsBelow : masterFloorsBelow;
     const isHanok = (specs.buildingType && specs.buildingType.includes("한옥")) || (specs.architecturalStyle && specs.architecturalStyle.includes("traditional"));
     
     const l = Math.round(Math.sqrt(footprintSqm / 1.2) * 10) / 10;
     const w = Math.round(l * 1.2 * 10) / 10;
-    const h = floors * (isHanok ? 4.2 : 3.5);
+    const h = (floors + belowFloors) * (isHanok ? 4.2 : 3.5);
     const roofSqm = Math.round(footprintSqm * 1.15);
 
     // Update physical and MM input states
@@ -813,6 +813,7 @@ export default function App() {
     setMasterBuildingArea(footprintSqm);
     setMasterPyungArea(pyung);
     setMasterFloorsAbove(floors);
+    setMasterFloorsBelow(belowFloors);
     setMasterBuildingHeight(h);
     setMasterRoofArea(roofSqm);
 
@@ -829,14 +830,13 @@ export default function App() {
       setMasterRoofType("평지붕 우레탄 복합방수");
     }
 
-    setIsInputAutoMode(true);
     setIsAutoSync(true);
 
     // Recalculate all quantities immediately
     recalculateAllQuantities(
       footprintSqm,
       floors,
-      masterFloorsBelow,
+      belowFloors,
       h,
       masterExcavationDepth,
       masterFoundationThickness,
@@ -858,6 +858,73 @@ export default function App() {
     if (shouldNavigate) {
       setActiveTab('estimate');
     }
+  };
+
+  // 수동으로 숫자를 고치기 시작하면 AI 응답이 덮어쓰지 않도록 '수동 모드'로 자연 전환합니다.
+  // 수량 재계산(자동동기화)은 그대로 켜 두어 연면적과 견적표가 입력값으로 즉시 다시 계산됩니다.
+  const markManualInput = () => {
+    if (isInputAutoMode) {
+      setIsInputAutoMode(false);
+      setSyncNotice({
+        visible: true,
+        message: "✍️ 직접 입력한 수치를 우선하도록 '수동 (직접 입력)' 모드로 자동 전환했습니다. 연면적과 견적표는 입력값으로 계속 다시 계산됩니다.",
+      });
+      setTimeout(() => setSyncNotice(prev => ({ ...prev, visible: false })), 4000);
+    }
+  };
+
+  // 자연어 견적 산출 결과(건축물 기본 입력 정보)를 화면과 42개 공정 견적서에 그대로 반영합니다.
+  const applyBuildingInfoToEstimator = (info: any): boolean => {
+    if (!info || typeof info !== 'object') return false;
+    const positive = (v: any) => typeof v === 'number' && isFinite(v) && v > 0;
+    let changed = false;
+
+    if (typeof info.buildingName === 'string' && info.buildingName.trim()) {
+      setMasterBuildingName(info.buildingName.trim()); changed = true;
+    }
+    if (typeof info.buildingUsage === 'string' && info.buildingUsage.trim()) {
+      setMasterBuildingUsage(info.buildingUsage.trim()); changed = true;
+    }
+    if (typeof info.buildingStructure === 'string' && info.buildingStructure.trim()) {
+      setMasterBuildingStructure(info.buildingStructure.trim()); changed = true;
+    }
+    if (positive(info.landArea)) {
+      setMasterLandArea(Math.round(info.landArea)); changed = true;
+    }
+    if (positive(info.buildingArea)) {
+      const area = Math.round(info.buildingArea);
+      setMasterBuildingArea(area);
+      setMasterPyungArea(Math.round((area / 3.30578) * 10) / 10);
+      setMasterRoofArea(Math.round(area * 1.1));
+      changed = true;
+    }
+    if (positive(info.floorsAbove)) {
+      setMasterFloorsAbove(Math.round(info.floorsAbove)); changed = true;
+    }
+    if (typeof info.floorsBelow === 'number' && isFinite(info.floorsBelow) && info.floorsBelow >= 0) {
+      setMasterFloorsBelow(Math.round(info.floorsBelow)); changed = true;
+    }
+    if (positive(info.buildingHeight)) {
+      setMasterBuildingHeight(Math.round(info.buildingHeight * 10) / 10); changed = true;
+    }
+    if (positive(info.floorHeight)) {
+      setMasterFloorHeight(Math.round(info.floorHeight * 10) / 10); changed = true;
+    }
+    if (positive(info.waterLevel)) setMasterWaterLevel(info.waterLevel);
+    if (positive(info.excavationDepth)) setMasterExcavationDepth(Math.round(info.excavationDepth * 10) / 10);
+    if (positive(info.foundationThickness)) setMasterFoundationThickness(Math.round(info.foundationThickness));
+    if (typeof info.roofType === 'string' && info.roofType.trim()) setMasterRoofType(info.roofType.trim());
+    if (positive(info.roofArea)) setMasterRoofArea(Math.round(info.roofArea));
+
+    // 견적 항목이 AI 문장으로 바뀌어 42개 공정표가 깨졌다면 표준 42개 공정표로 되돌립니다.
+    setEstimateItems(prev => {
+      const isStandard42 = prev.length >= 40 && prev.some(i => i.id === 'c1') && prev.some(i => i.id === 'c28');
+      return isStandard42 ? prev : QUOTE_TEMPLATES[1].items.map(i => ({ ...i }));
+    });
+
+    setIsInputAutoMode(true);
+    setIsAutoSync(true);
+    return changed;
   };
 
   const [activeBlueprintTab, setActiveBlueprintTab] = useState<'floor' | 'elevation' | 'schematic'>('floor');
@@ -1152,50 +1219,25 @@ export default function App() {
         throw new Error("Failed to generate detailed quote from text");
       }
       const responseData = await res.json();
-      let parsedItems: any[] = [];
-      
-      if (responseData && typeof responseData === 'object' && !Array.isArray(responseData)) {
-        parsedItems = responseData.items || [];
-        
-        // Auto-fill basic building inputs if auto mode is selected
-        if (isInputAutoMode && responseData.buildingInfo) {
-          const info = responseData.buildingInfo;
-          if (info.buildingName) setMasterBuildingName(info.buildingName);
-          if (info.buildingUsage) setMasterBuildingUsage(info.buildingUsage);
-          if (info.buildingStructure) setMasterBuildingStructure(info.buildingStructure);
-          if (typeof info.landArea === 'number') setMasterLandArea(info.landArea);
-          if (typeof info.buildingArea === 'number') {
-            setMasterBuildingArea(info.buildingArea);
-            setMasterPyungArea(Math.round((info.buildingArea / 3.30578) * 10) / 10);
-          }
-          if (typeof info.floorsAbove === 'number') setMasterFloorsAbove(info.floorsAbove);
-          if (typeof info.floorsBelow === 'number') setMasterFloorsBelow(info.floorsBelow);
-          if (typeof info.buildingHeight === 'number') setMasterBuildingHeight(info.buildingHeight);
-          if (typeof info.floorHeight === 'number') setMasterFloorHeight(info.floorHeight);
-          if (typeof info.waterLevel === 'number') setMasterWaterLevel(info.waterLevel);
-          if (typeof info.excavationDepth === 'number') setMasterExcavationDepth(info.excavationDepth);
-          if (typeof info.foundationThickness === 'number') setMasterFoundationThickness(info.foundationThickness);
-          if (info.roofType) setMasterRoofType(info.roofType);
-          if (typeof info.roofArea === 'number') setMasterRoofArea(info.roofArea);
-        }
-      } else if (Array.isArray(responseData)) {
-        parsedItems = responseData;
-      }
-      
-      if (parsedItems.length > 0) {
-        setEstimateTitle(`AI 상세 건축설계 품셈 견적서 (${promptText.slice(0, 30)}...)`);
-        setEstimateItems(parsedItems.map((item: any, idx: number) => ({
-          id: (Date.now() + idx).toString(),
-          category: item.category || "기초공사",
-          name: item.name || "건설 자재/인력",
-          spec: item.spec || "정부 고시 기준 산출",
-          quantity: typeof item.quantity === 'number' ? item.quantity : 1,
-          price: typeof item.price === 'number' ? item.price : 0,
-          laborCost: typeof item.laborCost === 'number' ? item.laborCost : 0,
-          equipmentCost: typeof item.equipmentCost === 'number' ? item.equipmentCost : 0
-        })));
+
+      // 1) 문장에서 읽은 건축물 정보를 '건축물 기본 입력 정보'에 반영하고 42개 공정표를 다시 계산합니다.
+      const applied = applyBuildingInfoToEstimator(responseData?.buildingInfo);
+
+      if (applied) {
+        const info = responseData?.buildingInfo || {};
+        const pyungText = typeof info.buildingArea === 'number' ? `${Math.round((info.buildingArea / 3.30578) * 10) / 10}평` : '바닥면적';
+        const belowText = typeof info.floorsBelow === 'number' && info.floorsBelow > 0 ? ` · 지하 ${info.floorsBelow}층` : '';
+        const aboveText = typeof info.floorsAbove === 'number' ? `지상 ${info.floorsAbove}층` : '';
+        setEstimateTitle(`AI 자연어 견적서 (${info.buildingUsage || '건축물'} · 바닥 ${pyungText} · ${aboveText}${belowText})`);
+        setSyncNotice({
+          visible: true,
+          message: `✅ 입력하신 문장에서 ${info.buildingUsage || '건축물'} · 바닥 ${pyungText} · ${aboveText}${belowText}${info.landArea ? ` · 대지 ${Math.round(info.landArea)}㎡` : ''}를 읽어 기본 입력 정보와 42개 공정 견적을 바로 다시 계산했습니다.`,
+        });
+        setTimeout(() => setSyncNotice(prev => ({ ...prev, visible: false })), 6000);
+      } else if (Array.isArray(responseData) || (responseData?.items?.length > 0)) {
+        setErrorHeader("문장에서 건축물 용도·면적·층수를 읽지 못했습니다. 예: '바닥면적 70평에 지하 1층, 지상 3층 상가 빌딩'처럼 면적과 층수를 함께 적어 주세요.");
       } else {
-        setErrorHeader("텍스트 분석을 통한 상세 견적 산출 과정에서 부적절한 데이터를 수신했습니다.");
+        setErrorHeader("상세 견적 산출 중 오류가 발생했습니다. (Gemini API 일시적 오류)");
       }
     } catch (err) {
       console.error("Text quotation generation failed:", err);
@@ -3744,10 +3786,9 @@ export default function App() {
                         type="button"
                         onClick={() => {
                           setIsInputAutoMode(false);
-                          setIsAutoSync(false);
                           setSyncNotice({
                             visible: true,
-                            message: "✍️ 수동 직접 입력 모드로 전환되었습니다. 입력한 수치가 보존됩니다."
+                            message: "✍️ 수동 직접 입력 모드입니다. 입력한 수치가 보존되고 연면적·견적표는 그 수치로 다시 계산됩니다."
                           });
                           setTimeout(() => setSyncNotice(prev => ({ ...prev, visible: false })), 3000);
                         }}
@@ -3843,7 +3884,7 @@ export default function App() {
                       type="number"
                       id="master-land-area"
                       value={masterLandArea}
-                      onChange={(e) => setMasterLandArea(parseFloat(e.target.value) || 0)}
+                      onChange={(e) => { markManualInput(); setMasterLandArea(parseFloat(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -3855,6 +3896,7 @@ export default function App() {
                         id="master-pyung-area"
                         value={masterPyungArea}
                         onChange={(e) => {
+                          markManualInput();
                           const pyung = parseFloat(e.target.value) || 0;
                           setMasterPyungArea(pyung);
                           setMasterBuildingArea(Math.round(pyung * 3.30578));
@@ -3873,6 +3915,7 @@ export default function App() {
                         id="master-building-area"
                         value={masterBuildingArea}
                         onChange={(e) => {
+                          markManualInput();
                           const area = parseFloat(e.target.value) || 0;
                           setMasterBuildingArea(area);
                           setMasterPyungArea(Math.round((area / 3.30578) * 10) / 10);
@@ -3891,7 +3934,7 @@ export default function App() {
                       type="number"
                       id="master-floors-above"
                       value={masterFloorsAbove}
-                      onChange={(e) => setMasterFloorsAbove(parseInt(e.target.value) || 0)}
+                      onChange={(e) => { markManualInput(); setMasterFloorsAbove(parseInt(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -3901,7 +3944,7 @@ export default function App() {
                       type="number"
                       id="master-floors-below"
                       value={masterFloorsBelow}
-                      onChange={(e) => setMasterFloorsBelow(parseInt(e.target.value) || 0)}
+                      onChange={(e) => { markManualInput(); setMasterFloorsBelow(parseInt(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -3911,7 +3954,7 @@ export default function App() {
                       type="number"
                       id="master-building-height"
                       value={masterBuildingHeight}
-                      onChange={(e) => setMasterBuildingHeight(parseFloat(e.target.value) || 0)}
+                      onChange={(e) => { markManualInput(); setMasterBuildingHeight(parseFloat(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -6848,13 +6891,13 @@ export default function App() {
                   <input
                     type="text"
                     readOnly
-                    value="https://ais-pre-ihyiqm7hqcu5pmboxklmvo-307819514387.asia-northeast1.run.app"
+                    value={typeof window !== 'undefined' ? window.location.origin : 'https://jip1.onrender.com'}
                     className="flex-1 min-h-[44px] bg-[#F7F4EC] border border-[#D8CFC0] focus:border-[#059669] rounded-xl px-3 py-2 text-[11px] font-mono text-[#064E3B] select-all outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => {
-                      navigator.clipboard?.writeText("https://ais-pre-ihyiqm7hqcu5pmboxklmvo-307819514387.asia-northeast1.run.app").catch(() => {});
+                      navigator.clipboard?.writeText(typeof window !== 'undefined' ? window.location.origin : 'https://jip1.onrender.com').catch(() => {});
                       setCopiedLink(true);
                       setTimeout(() => setCopiedLink(false), 2000);
                     }}
@@ -6925,7 +6968,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    navigator.clipboard?.writeText("https://ais-pre-ihyiqm7hqcu5pmboxklmvo-307819514387.asia-northeast1.run.app").catch(() => {});
+                    navigator.clipboard?.writeText(typeof window !== 'undefined' ? window.location.origin : 'https://jip1.onrender.com').catch(() => {});
                     setCopiedLink(true);
                     setTimeout(() => setCopiedLink(false), 2000);
                   }}
