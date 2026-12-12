@@ -885,31 +885,46 @@ export default function AdminDashboard({
                 </span>
               </div>
               <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {[
+                {([
                   { label: "오늘", value: stats.customer.today, accent: true },
-                  { label: "어제", value: stats.customer.yesterday, accent: false },
+                  { label: "어제", value: stats.customer.yesterday, accent: false, preSplit: !stats.yesterday.split },
                   { label: "최근 7일", value: stats.customer.last7, accent: false },
                   { label: "최근 30일", value: stats.customer.last30, accent: false },
-                ].map((item) => (
+                ] as Array<{ label: string; value: SplitTotals; accent?: boolean; preSplit?: boolean }>).map((item) => {
+                  // 분리 전 날짜는 나눠 둔 값이 없어 '합산'으로 보여 줍니다.
+                  const shown: SplitTotals = item.preSplit
+                    ? { visitors: stats.yesterday.visitors, hits: stats.yesterday.hits }
+                    : item.value;
+                  return (
                   <div
                     key={item.label}
                     className={`rounded-2xl border p-3.5 sm:p-4 ${
-                      item.accent ? "border-[#059669]/40 bg-[#F0FDF4]" : "border-[#EFE8DA] bg-[#FBFAF7]"
+                      item.accent
+                        ? "border-[#059669]/40 bg-[#F0FDF4]"
+                        : "border-[#EFE8DA] bg-[#FBFAF7]"
                     }`}
                   >
-                    <p className="text-[12.5px] font-bold text-[#6B6459]">{item.label}</p>
+                    <p className="flex flex-wrap items-center gap-1 text-[12.5px] font-bold text-[#6B6459]">
+                      {item.label}
+                      {item.preSplit ? (
+                        <span className="rounded-md bg-[#EFE8DA] px-1.5 py-0.5 text-[10.5px] font-bold text-[#7A6A3A]">
+                          분리 전 합산
+                        </span>
+                      ) : null}
+                    </p>
                     <p
                       className={`mt-1 text-3xl font-extrabold sm:text-4xl ${item.accent ? "" : "text-[#3F3A33]"}`}
                       style={item.accent ? { color: accent } : undefined}
                     >
-                      {n(item.value.visitors)}
+                      {n(shown.visitors)}
                       <span className="ml-1 text-base font-bold text-[#8A8378]">명</span>
                     </p>
                     <p className="mt-0.5 text-[11.5px] font-semibold text-[#8A8378]">
-                      접속 {n(item.value.hits)}회
+                      접속 {n(shown.hits)}회
                     </p>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
 
