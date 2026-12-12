@@ -1183,6 +1183,26 @@ export default function App() {
     }
   };
 
+  // 전경 사진/슬라이더에서 읽은 치수(가로·세로·높이 m)를 기본 입력 정보에 넣고
+  // 표준 42개 공정 물량·견적을 그 치수로 다시 계산합니다.
+  // (AI가 준 임의 품목·단가를 그대로 쓰면 금액이 수천억 단위로 튀어서 쓰지 않습니다)
+  const applyDimensionsToEstimator = (width: number, length: number, height: number) => {
+    const area = Math.max(1, Math.round(width * length));
+    const floorHeight = 3.5;
+    const floors = Math.max(1, Math.round(height / floorHeight));
+    setMasterBuildingArea(area);
+    setMasterPyungArea(Math.round((area / 3.30578) * 10) / 10);
+    setMasterRoofArea(Math.round(area * 1.1));
+    setMasterFloorsAbove(floors);
+    setMasterBuildingHeight(Math.round(height * 10) / 10);
+    setEstimateItems(prev => {
+      const isStandard42 = prev.length >= 40 && prev.some(i => i.id === 'c1') && prev.some(i => i.id === 'c28');
+      return isStandard42 ? prev : QUOTE_TEMPLATES[1].items.map(i => ({ ...i }));
+    });
+    setIsAutoSync(true);
+    return { area, floors };
+  };
+
   const generateQuoteFromDimensions = async (
     base64Image: string,
     floorPlan: string,
@@ -1195,28 +1215,24 @@ export default function App() {
     setIsGeneratingQuote(true);
     setErrorHeader(null);
     try {
-      const res = await fetch("/api/generate-quote", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ base64Image, floorPlan, elevation, schematic, width, length, height }),
+      // 서버 호출은 분석 기록(통계)·참고용이며, 실패해도 치수 기반 견적은 그대로 진행합니다.
+      try {
+        await fetch("/api/generate-quote", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ base64Image, floorPlan, elevation, schematic, width, length, height }),
+        });
+      } catch (e) {
+        console.warn("Dimension quote API unavailable, using local calculation:", e);
+      }
+
+      const { area } = applyDimensionsToEstimator(width, length, height);
+      setEstimateTitle(`AI 전경 매핑 정밀 견적서 (가로 ${width}m × 세로 ${length}m × 높이 ${height}m · 건축면적 ${area}㎡)`);
+      setSyncNotice({
+        visible: true,
+        message: `✅ 전경에서 읽은 치수(가로 ${width}m × 세로 ${length}m × 높이 ${height}m)로 건축면적 ${area}㎡와 42개 공정 물량·견적을 바로 다시 계산했습니다.`,
       });
-      if (!res.ok) {
-        throw new Error("Failed to generate quote via server");
-      }
-      const parsedItems = await res.json();
-      
-      if (Array.isArray(parsedItems) && parsedItems.length > 0) {
-        setEstimateTitle(`AI 전경 매핑 정밀 견적서 (가로 ${width}m × 세로 ${length}m × 높이 ${height}m)`);
-        setEstimateItems(parsedItems.map((item: any, idx: number) => ({
-          id: (Date.now() + idx).toString(),
-          name: item.name || "건설 품목",
-          spec: item.spec || "치수 맞춤 사양",
-          quantity: typeof item.quantity === 'number' ? item.quantity : 1,
-          price: typeof item.price === 'number' ? item.price : 0
-        })));
-      } else {
-        setErrorHeader("견적 항목 산출 과정에서 적절한 데이터를 받지 못했습니다.");
-      }
+      setTimeout(() => setSyncNotice(prev => ({ ...prev, visible: false })), 6000);
     } catch (err) {
       console.error("Quotation generation failed:", err);
       setErrorHeader("견적 항목 산출 중 오류가 발생했습니다.");
@@ -1244,7 +1260,9 @@ export default function App() {
 
       if (applied) {
         const info = responseData?.buildingInfo || {};
-        const pyungText = typeof info.buildingArea === 'number' ? `${Math.round((info.buildingArea / 3.30578) * 10) / 10}평` : '바닥면적';
+        const pyungText = typeof info.buildingAreaPyeong === 'number'
+          ? `${Math.round(info.buildingAreaPyeong * 10) / 10}평`
+          : (typeof info.buildingArea === 'number' ? `${Math.round((info.buildingArea / 3.30578) * 10) / 10}평` : '바닥면적');
         const belowText = typeof info.floorsBelow === 'number' && info.floorsBelow > 0 ? ` · 지하 ${info.floorsBelow}층` : '';
         const aboveText = typeof info.floorsAbove === 'number' ? `지상 ${info.floorsAbove}층` : '';
         setEstimateTitle(`AI 자연어 견적서 (${info.buildingUsage || '건축물'} · 바닥 ${pyungText} · ${aboveText}${belowText})`);
