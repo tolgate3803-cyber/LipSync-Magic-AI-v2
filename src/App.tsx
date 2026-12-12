@@ -2818,11 +2818,15 @@ export default function App() {
         {/* Brand Header Card (Dark Gray Surface) */}
         <div className="w-full bg-[#5F574F] rounded-2xl p-4 border border-[#6E655D] shadow-[0_6px_24px_rgba(15,23,42,0.16)] flex items-center justify-between text-[#FAF8F5]">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-xl bg-[#6E655D] overflow-hidden flex items-center justify-center border border-[#A3988B] shrink-0 p-1">
+            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl overflow-hidden shrink-0 bg-[#302B26] border border-[#A3988B] shadow-[0_3px_12px_rgba(0,0,0,0.28)]">
               <img 
-                src="/app_store_icon_512.png" 
-                className="w-full h-full object-cover rounded-lg" 
-                alt="앱 아이콘" 
+                src="/app_store_icon_512.png?v=3" 
+                className="w-full h-full object-cover block rounded-xl" 
+                alt="건축도면 자동설계 앱 아이콘" 
+                width={56}
+                height={56}
+                loading="eager"
+                decoding="async"
               />
             </div>
             <div className="flex flex-col text-left min-w-0">
