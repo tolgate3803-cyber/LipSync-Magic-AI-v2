@@ -3336,8 +3336,20 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist");
+    // 배포 폴더에 함께 들어간 서버 번들·소스맵·설정 파일은 외부에 내려주지 않습니다.
+    app.use((req, res, next) => {
+      const blocked = /^\/(server\.cjs(\.map)?|.*\.map|package(-lock)?\.json|tsconfig\.json|render\.yaml|firebase-[\w-]+\.json|\.env.*)$/i;
+      if (blocked.test(req.path)) {
+        return res.status(404).type("text/plain").send("Not Found");
+      }
+      next();
+    });
     app.use(express.static(distPath));
     app.get("*", (req, res) => {
+      // 확장자가 붙은 주소는 실제 파일이 있을 때만 응답하고, 없으면 200 대신 404로 알립니다.
+      if (/\.[A-Za-z0-9]+$/.test(req.path)) {
+        return res.status(404).type("text/plain").send("Not Found");
+      }
       res.sendFile(path.join(distPath, "index.html"));
     });
   }
