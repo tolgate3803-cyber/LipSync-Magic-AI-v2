@@ -2979,11 +2979,11 @@ export default function App() {
               <span>숏폼 기획안 생성기 (무료)</span>
               <ChevronRight size={13} className="shrink-0 text-[#047857]" />
             </a>
-            <div className="bg-[#6E655D] border border-[#A3988B] rounded-xl p-2.5 flex items-center gap-2.5 text-left">
+            <div className="bg-[#F1E8D9] border border-[#D8CFC0] rounded-xl p-2.5 flex items-center gap-2.5 text-left">
               <span className="text-base shrink-0">🏛️</span>
               <div className="flex flex-col">
-                <span className="text-[11px] font-bold text-[#6EE7B7]">2026 정부고시 표준품셈</span>
-                <span className="text-[10px] font-medium text-[#FAF8F5]">공시단가 및 노임단가 자동 연동</span>
+                <span className="text-[11px] font-bold text-[#047857]">2026 정부고시 표준품셈</span>
+                <span className="text-[10px] font-medium text-[#5F574F]">공시단가 및 노임단가 자동 연동</span>
               </div>
             </div>
 
