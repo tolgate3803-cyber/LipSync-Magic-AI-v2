@@ -2839,7 +2839,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setIsMobileNavOpen(!isMobileNavOpen)}
-            className="lg:hidden min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-[#6E655D] text-[#E7E2D8] hover:text-[#FAF8F5] border border-[#A3988B] cursor-pointer shrink-0"
+            className="lg:hidden min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-[#FAF6EE] text-[#2A2421] hover:bg-[#F1E8D9] hover:text-[#1C1917] border border-[#D8CFC0] cursor-pointer shrink-0 shadow-sm"
             aria-label="서비스 메뉴 열기/닫기"
           >
             {isMobileNavOpen ? <X size={18} /> : <Menu size={18} />}
@@ -2902,7 +2902,7 @@ export default function App() {
                     "w-full min-h-[54px] text-left p-3 rounded-xl transition-all duration-200 cursor-pointer border flex items-center justify-between gap-2.5 group relative overflow-hidden",
                     isActive 
                       ? "bg-[#302B26] text-[#FAF8F5] border-[#10B981] shadow-sm" 
-                      : "bg-[#6E655D]/75 hover:bg-[#6E655D] text-[#FAF8F5] border-[#A3988B] hover:border-[#D8CFC0]"
+                      : "bg-[#FAF6EE] hover:bg-[#F1E8D9] text-[#2A2421] border-[#D8CFC0] hover:border-[#B9AB97] shadow-sm"
                   )}
                 >
                   {isActive && (
@@ -2913,7 +2913,7 @@ export default function App() {
                       "w-9 h-9 rounded-lg flex items-center justify-center shrink-0 transition-colors",
                       isActive
                         ? "bg-[#059669] text-white border border-[#10B981]"
-                        : "bg-[#5F574F] text-[#E7E2D8] border border-[#A3988B] group-hover:text-[#6EE7B7]"
+                        : "bg-[#F1E8D9] text-[#5F574F] border border-[#D8CFC0] group-hover:text-[#047857]"
                     )}>
                       <Icon size={17} />
                     </div>
@@ -2921,13 +2921,13 @@ export default function App() {
                     <div className="flex flex-col text-left min-w-0">
                       <span className={cn(
                         "text-xs font-bold tracking-tight truncate",
-                        isActive ? "text-[#FAF8F5]" : "text-[#FAF8F5]"
+                        isActive ? "text-[#FAF8F5]" : "text-[#2A2421]"
                       )}>
                         {cat.name}
                       </span>
                       <span className={cn(
                         "text-[10px] font-medium mt-0.5 line-clamp-1",
-                        isActive ? "text-[#6EE7B7]" : "text-[#E7E2D8]"
+                        isActive ? "text-[#6EE7B7]" : "text-[#6E655D]"
                       )}>
                         {cat.sub}
                       </span>
@@ -2941,7 +2941,7 @@ export default function App() {
                         ? "bg-[#F59E0B] text-[#1C1917] border-[#FBBF24]"
                         : isActive
                           ? "bg-[#059669] text-white border-[#10B981]"
-                          : "bg-[#5F574F] text-[#E7E2D8] border-[#A3988B]"
+                          : "bg-[#F1E8D9] text-[#5F574F] border-[#D8CFC0]"
                     )}>
                       {cat.badge}
                     </span>
@@ -2949,7 +2949,7 @@ export default function App() {
                       size={14} 
                       className={cn(
                         "transition-transform",
-                        isActive ? "text-[#6EE7B7] translate-x-0.5" : "text-[#EFE9DC] group-hover:text-[#FAF8F5] group-hover:translate-x-0.5"
+                        isActive ? "text-[#6EE7B7] translate-x-0.5" : "text-[#8C8378] group-hover:text-[#2A2421] group-hover:translate-x-0.5"
                       )} 
                     />
                   </div>
@@ -2973,11 +2973,11 @@ export default function App() {
             {/* 🎬 숏폼 기획안 생성기 — 사장님 0원 마케팅 도구 (별도 페이지 /shorts) */}
             <a
               href="/shorts.html"
-              className="min-h-[44px] w-full rounded-xl border border-[#A3988B] bg-[#6E655D]/60 hover:bg-[#6E655D] px-3 py-2 text-[11px] font-bold text-[#FAF8F5] transition-colors cursor-pointer flex items-center justify-center gap-1.5 select-none no-underline"
+              className="min-h-[44px] w-full rounded-xl border border-[#D8CFC0] bg-[#FAF6EE] hover:bg-[#F1E8D9] px-3 py-2 text-[11px] font-bold text-[#2A2421] transition-colors cursor-pointer flex items-center justify-center gap-1.5 select-none no-underline shadow-sm"
             >
               <span>🎬</span>
               <span>숏폼 기획안 생성기 (무료)</span>
-              <ChevronRight size={13} className="shrink-0 text-[#6EE7B7]" />
+              <ChevronRight size={13} className="shrink-0 text-[#047857]" />
             </a>
             <div className="bg-[#6E655D] border border-[#A3988B] rounded-xl p-2.5 flex items-center gap-2.5 text-left">
               <span className="text-base shrink-0">🏛️</span>
@@ -2995,9 +2995,9 @@ export default function App() {
                   setCopiedLink(true);
                   setTimeout(() => setCopiedLink(false), 2000);
                 }}
-                className="flex-1 min-h-[40px] py-2 px-3 bg-[#6E655D] hover:bg-[#A3988B] text-[#FAF8F5] rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer border border-[#A3988B]"
+                className="flex-1 min-h-[40px] py-2 px-3 bg-[#FAF6EE] hover:bg-[#F1E8D9] text-[#2A2421] rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer border border-[#D8CFC0] shadow-sm"
               >
-                {copiedLink ? <Check size={13} className="text-[#6EE7B7]" /> : <Share2 size={13} className="text-[#6EE7B7]" />}
+                {copiedLink ? <Check size={13} className="text-[#047857]" /> : <Share2 size={13} className="text-[#047857]" />}
                 <span>{copiedLink ? "링크 복사됨" : "공유하기"}</span>
               </button>
             </div>
@@ -3027,10 +3027,10 @@ export default function App() {
                     "min-h-[44px] py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all border select-none w-full",
                     isActive
                       ? "bg-[#059669] text-white border-[#10B981] shadow-sm"
-                      : "bg-[#6E655D] text-[#E7E2D8] hover:text-[#FAF8F5] border-[#A3988B]"
+                      : "bg-[#FAF6EE] text-[#2A2421] hover:bg-[#F1E8D9] hover:text-[#1C1917] border-[#D8CFC0] shadow-sm"
                   )}
                 >
-                  <Icon size={14} className={isActive ? "text-white shrink-0" : "shrink-0 text-[#E7E2D8]"} />
+                  <Icon size={14} className={isActive ? "text-white shrink-0" : "shrink-0 text-[#047857]"} />
                   <span className="truncate">{cat.name}</span>
                 </button>
               );
@@ -3128,12 +3128,12 @@ export default function App() {
                   <button
                     type="button"
                     onClick={goToEstimateInput}
-                    className="min-h-[56px] w-full rounded-xl border border-[#A3988B] bg-[#6E655D] hover:bg-[#A3988B] px-3.5 py-2.5 text-[#FAF8F5] transition-colors cursor-pointer flex items-center gap-2.5 select-none"
+                    className="min-h-[56px] w-full rounded-xl border border-[#D8CFC0] bg-[#F3ECE0] hover:bg-[#FAF6EE] px-3.5 py-2.5 text-[#2A2421] transition-colors cursor-pointer flex items-center gap-2.5 select-none shadow-sm"
                   >
                     <span className="text-lg shrink-0">📊</span>
                     <span className="flex flex-col text-left min-w-0">
                       <span className="text-xs sm:text-[13px] font-extrabold leading-snug">무료 견적 지금 계산하기</span>
-                      <span className="text-[10px] font-semibold text-[#E7E2D8] leading-snug">평수만 입력 · 2026 표준품셈</span>
+                      <span className="text-[10px] font-semibold text-[#6E655D] leading-snug">평수만 입력 · 2026 표준품셈</span>
                     </span>
                     <ChevronRight size={16} className="ml-auto shrink-0" />
                   </button>

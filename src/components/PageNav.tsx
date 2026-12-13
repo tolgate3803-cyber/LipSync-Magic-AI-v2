@@ -66,14 +66,14 @@ export default function PageNav({ activeTab, onChange }: PageNavProps) {
           <span className="truncate">{index + 1} / {total} · {PAGES[index].label}</span>
         </div>
         <div className="mt-1.5 grid grid-cols-3 gap-2">
-          <button type="button" onClick={() => move(-1)} aria-label="앞장으로 가기" className="min-h-[46px] rounded-xl bg-[#5F574F] hover:bg-[#6E655D] text-[#FAF8F5] text-sm font-bold flex items-center justify-center gap-1 border border-[#6E655D] cursor-pointer transition-colors">
+          <button type="button" onClick={() => move(-1)} aria-label="앞장으로 가기" className="min-h-[46px] rounded-xl bg-[#F3ECE0] hover:bg-[#FAF6EE] text-[#2A2421] text-sm font-bold flex items-center justify-center gap-1 border border-[#C9BEAE] cursor-pointer transition-colors shadow-sm">
             <ChevronLeft size={16} className="shrink-0" />
             <span>앞장</span>
           </button>
           <button type="button" onClick={goHome} aria-label="첫 화면으로 돌아가기" className="min-h-[46px] rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-sm font-extrabold flex items-center justify-center gap-1 border-none cursor-pointer transition-colors shadow-sm">
             <span>🏠 첫 화면</span>
           </button>
-          <button type="button" onClick={() => move(1)} aria-label="뒷장으로 가기" className="min-h-[46px] rounded-xl bg-[#5F574F] hover:bg-[#6E655D] text-[#FAF8F5] text-sm font-bold flex items-center justify-center gap-1 border border-[#6E655D] cursor-pointer transition-colors">
+          <button type="button" onClick={() => move(1)} aria-label="뒷장으로 가기" className="min-h-[46px] rounded-xl bg-[#F3ECE0] hover:bg-[#FAF6EE] text-[#2A2421] text-sm font-bold flex items-center justify-center gap-1 border border-[#C9BEAE] cursor-pointer transition-colors shadow-sm">
             <span>뒷장</span>
             <ChevronRight size={16} className="shrink-0" />
           </button>
