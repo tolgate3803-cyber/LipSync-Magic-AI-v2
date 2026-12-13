@@ -5114,8 +5114,8 @@ export default function App() {
                   <input type="text" value={supplierBizNo} onChange={(e) => setSupplierBizNo(e.target.value)} placeholder="사업자등록번호 (선택)" className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] outline-none" />
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-3">
-                  <a href="https://ojust.kr" target="_blank" rel="noopener noreferrer" className="min-h-[46px] rounded-xl bg-[#F7F4EC] hover:bg-[#EFE9DC] text-[#064E3B] border border-[#059669]/40 text-xs font-extrabold flex items-center justify-center gap-1.5">
-                    💬 상담 · 문의하기 (ojust.kr)
+                  <a href="sms:010-2459-9811" className="min-h-[46px] rounded-xl bg-[#F7F4EC] hover:bg-[#EFE9DC] text-[#064E3B] border border-[#059669]/40 text-xs font-extrabold flex items-center justify-center gap-1.5 text-center px-2">
+                    💬 문자 상담 · 문의 (010-2459-9811)
                   </a>
                   {supplierPhone ? (
                     <a href={'tel:' + supplierPhone.replace(/[^0-9+]/g, '')} className="min-h-[46px] rounded-xl bg-[#F7F4EC] hover:bg-[#EFE9DC] text-[#064E3B] border border-[#D8CFC0] text-xs font-extrabold flex items-center justify-center gap-1.5">
