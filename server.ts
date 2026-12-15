@@ -3338,7 +3338,7 @@ async function startServer() {
     const distPath = path.join(process.cwd(), "dist");
     // 배포 폴더에 함께 들어간 서버 번들·소스맵·설정 파일은 외부에 내려주지 않습니다.
     app.use((req, res, next) => {
-      const blocked = /^\/(server\.cjs(\.map)?|.*\.map|package(-lock)?\.json|tsconfig\.json|render\.yaml|firebase-[\w-]+\.json|\.env.*)$/i;
+      const blocked = /^\/(server\.cjs(\.map)?|.*\.map|package(-lock)?\.json|tsconfig\.json|render\.yaml|firebase-[\w-]+\.json|\.(git|svn|hg|vscode)(\/.*)?|\.env.*)$/i;
       if (blocked.test(req.path)) {
         return res.status(404).type("text/plain").send("Not Found");
       }
