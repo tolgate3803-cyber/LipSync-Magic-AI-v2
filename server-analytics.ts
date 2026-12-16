@@ -756,7 +756,10 @@ export function createAdminAnalytics(
       return todayUids.filter((uid) => !seenBefore.has(uid)).length;
     };
     const todayNewVisitors = countNewCustomers(today);
-    const yesterdayNewVisitors = countNewCustomers(kstDateKey(-1));
+    // 날짜 무관 방문자 해시를 남기기 시작한 날 이전은 '신규인지' 알 수 없으므로 null로 둡니다.
+    const uidStartDay = store.uidTrackedFrom ? kstDateKey(0, new Date(store.uidTrackedFrom)) : today;
+    const yesterdayKey = kstDateKey(-1);
+    const yesterdayNewVisitors = yesterdayKey >= uidStartDay ? countNewCustomers(yesterdayKey) : null;
 
     res.json({
       ok: true,
@@ -796,7 +799,7 @@ export function createAdminAnalytics(
       legacy,
       /** 오늘 순수 외부 고객 중 첫 방문 신규 고객 수 (오늘 고객 옆 괄호 숫자) */
       todayNewVisitors,
-      /** 어제 순수 외부 고객 중 첫 방문 신규 고객 수 */
+      /** 어제 순수 외부 고객 중 첫 방문 신규 고객 수 (첫 방문 판별 기록이 없는 날은 null) */
       yesterdayNewVisitors,
       /** 날짜 무관 방문자 해시로 첫 방문을 세기 시작한 시각(ISO) */
       newVisitorTrackingStartedAt: store.uidTrackedFrom || null,

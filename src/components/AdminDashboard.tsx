@@ -170,8 +170,8 @@ type Stats = {
   legacy: { visitors: number; hits: number; days: number };
   /** 오늘 순수 외부 고객 중 첫 방문 신규 고객 수 */
   todayNewVisitors?: number;
-  /** 어제 순수 외부 고객 중 첫 방문 신규 고객 수 */
-  yesterdayNewVisitors?: number;
+  /** 어제 순수 외부 고객 중 첫 방문 신규 고객 수 (판별 기록이 없는 날은 null) */
+  yesterdayNewVisitors?: number | null;
   /** 날짜 무관 방문자 해시로 첫 방문을 세기 시작한 시각(ISO) */
   newVisitorTrackingStartedAt?: string | null;
   splitStartedAt: string | null;
