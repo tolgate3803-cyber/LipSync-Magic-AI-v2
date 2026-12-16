@@ -168,6 +168,12 @@ type Stats = {
   };
   /** 분리 이전 날짜의 합산 기록 */
   legacy: { visitors: number; hits: number; days: number };
+  /** 오늘 순수 외부 고객 중 첫 방문 신규 고객 수 */
+  todayNewVisitors?: number;
+  /** 어제 순수 외부 고객 중 첫 방문 신규 고객 수 */
+  yesterdayNewVisitors?: number;
+  /** 날짜 무관 방문자 해시로 첫 방문을 세기 시작한 시각(ISO) */
+  newVisitorTrackingStartedAt?: string | null;
   splitStartedAt: string | null;
   deviceMarked: boolean;
   days: DayRow[];
@@ -886,11 +892,11 @@ export default function AdminDashboard({
               </div>
               <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {([
-                  { label: "오늘", value: stats.customer.today, accent: true },
-                  { label: "어제", value: stats.customer.yesterday, accent: false, preSplit: !stats.yesterday.split },
+                  { label: "오늘", value: stats.customer.today, accent: true, newCount: stats.todayNewVisitors },
+                  { label: "어제", value: stats.customer.yesterday, accent: false, preSplit: !stats.yesterday.split, newCount: stats.yesterdayNewVisitors },
                   { label: "최근 7일", value: stats.customer.last7, accent: false },
                   { label: "최근 30일", value: stats.customer.last30, accent: false },
-                ] as Array<{ label: string; value: SplitTotals; accent?: boolean; preSplit?: boolean }>).map((item) => {
+                ] as Array<{ label: string; value: SplitTotals; accent?: boolean; preSplit?: boolean; newCount?: number }>).map((item) => {
                   // 분리 전 날짜는 나눠 둔 값이 없어 '합산'으로 보여 줍니다.
                   const shown: SplitTotals = item.preSplit
                     ? { visitors: stats.yesterday.visitors, hits: stats.yesterday.hits }
@@ -917,10 +923,23 @@ export default function AdminDashboard({
                       style={item.accent ? { color: accent } : undefined}
                     >
                       {n(shown.visitors)}
+                      {typeof item.newCount === "number" ? (
+                        <span
+                          className={`ml-1 text-lg font-extrabold tabular-nums sm:text-xl ${
+                            item.accent ? "text-[#059669]" : "text-[#6B6459]"
+                          }`}
+                          title="괄호 안은 오늘 처음 방문한 신규 고객"
+                        >
+                          ({n(item.newCount)})
+                        </span>
+                      ) : null}
                       <span className="ml-1 text-base font-bold text-[#8A8378]">명</span>
                     </p>
                     <p className="mt-0.5 text-[11.5px] font-semibold text-[#8A8378]">
                       접속 {n(shown.hits)}회
+                      {typeof item.newCount === "number" ? (
+                        <span className="block text-[11px] text-[#8A8378]/90">괄호 ( ) 안은 첫 방문 신규 고객</span>
+                      ) : null}
                     </p>
                   </div>
                   );

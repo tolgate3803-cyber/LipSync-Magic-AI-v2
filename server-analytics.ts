@@ -48,6 +48,11 @@ type DayRecord = {
   autoVisitors?: string[];
   /** 관리자·점검에서 일어난 기능 이용 */
   internalEvents?: Record<string, number>;
+  /**
+   * 2026-12-17부터: 날짜와 무관하게 같은 손님(IP)을 알아보는 해시.
+   * '오늘 처음 방문한 신규 고객'을 세는 데에만 씁니다(순수 외부 고객만 기록).
+   */
+  customerUids?: string[];
 };
 
 type Store = {
@@ -55,6 +60,8 @@ type Store = {
   startedAt: string;
   /** 분리 집계를 시작한 시각(ISO). 이 날짜 이전 기록은 '기존 합산'입니다. */
   splitStartedAt?: string;
+  /** 첫 방문 신규 고객 판별(날짜 무관 방문자 해시)을 시작한 시각(ISO) */
+  uidTrackedFrom?: string;
   days: Record<string, DayRecord>;
 };
 
@@ -187,6 +194,9 @@ function pickRemoteStore(raw: unknown, fallbackSalt: string): Store | null {
     if (day.internalEvents !== undefined) {
       pick.internalEvents = mergeCountObjects({}, asRecord(day.internalEvents));
     }
+    if (day.customerUids !== undefined) {
+      pick.customerUids = stringArray(day.customerUids);
+    }
     days[key] = pick;
   }
   return {
@@ -194,6 +204,7 @@ function pickRemoteStore(raw: unknown, fallbackSalt: string): Store | null {
       typeof rec.salt === "string" && rec.salt.length >= 8 ? rec.salt : fallbackSalt,
     startedAt: typeof rec.startedAt === "string" ? rec.startedAt : nowIso(),
     splitStartedAt: typeof rec.splitStartedAt === "string" ? rec.splitStartedAt : undefined,
+    uidTrackedFrom: typeof rec.uidTrackedFrom === "string" ? rec.uidTrackedFrom : undefined,
     days,
   };
 }
@@ -220,6 +231,9 @@ function mergeDayRecord(localDay: DayRecord, remoteDay: DayRecord): DayRecord {
   if (localDay.internalEvents || remoteDay.internalEvents) {
     merged.internalEvents = mergeCountObjects(localDay.internalEvents, remoteDay.internalEvents);
   }
+  if (localDay.customerUids !== undefined || remoteDay.customerUids !== undefined) {
+    merged.customerUids = mergeStringSets(localDay.customerUids, remoteDay.customerUids, 20000);
+  }
   return merged;
 }
 
@@ -234,8 +248,15 @@ function mergeAnalyticsStore(local: Store, raw: unknown): Store | null {
   const localHits = totalHits(local.days);
   const remoteHits = totalHits(remote.days);
   const localDaysCount = Object.keys(local.days).length;
-  if (localHits === 0 && localDaysCount === 0) return remote;
-  if (remote.salt !== local.salt) return remoteHits >= localHits ? remote : null;
+  if (localHits === 0 && localDaysCount === 0) {
+    return { ...remote, uidTrackedFrom: remote.uidTrackedFrom || local.uidTrackedFrom };
+  }
+  if (remote.salt !== local.salt) {
+    if (remoteHits >= localHits) {
+      return { ...remote, uidTrackedFrom: remote.uidTrackedFrom || local.uidTrackedFrom };
+    }
+    return null;
+  }
   const days: Record<string, DayRecord> = { ...local.days };
   for (const [key, remoteDay] of Object.entries(remote.days)) {
     const localDay = days[key];
@@ -254,11 +275,16 @@ function mergeAnalyticsStore(local: Store, raw: unknown): Store | null {
   const splitB = local.splitStartedAt;
   const splitStartedAt =
     splitA && splitB ? (splitA < splitB ? splitA : splitB) : splitA || splitB;
+  const trackedA = remote.uidTrackedFrom;
+  const trackedB = local.uidTrackedFrom;
+  const uidTrackedFrom =
+    trackedA && trackedB ? (trackedA < trackedB ? trackedA : trackedB) : trackedA || trackedB;
   return {
     salt: local.salt,
     startedAt:
       remote.startedAt && remote.startedAt < local.startedAt ? remote.startedAt : local.startedAt,
     splitStartedAt,
+    uidTrackedFrom,
     days,
   };
 }
@@ -284,6 +310,7 @@ export function createAdminAnalytics(
     salt: crypto.randomBytes(16).toString("hex"),
     startedAt: nowIso(),
     splitStartedAt: nowIso(),
+    uidTrackedFrom: nowIso(),
     days: {},
   };
   let dirty = false;
@@ -297,6 +324,8 @@ export function createAdminAnalytics(
           startedAt: typeof raw.startedAt === "string" ? raw.startedAt : store.startedAt,
           splitStartedAt:
             typeof raw.splitStartedAt === "string" ? raw.splitStartedAt : store.splitStartedAt,
+          uidTrackedFrom:
+            typeof raw.uidTrackedFrom === "string" ? raw.uidTrackedFrom : store.uidTrackedFrom,
           days: raw.days,
         };
       }
@@ -327,6 +356,7 @@ export function createAdminAnalytics(
       salt: store.salt,
       startedAt: store.startedAt,
       splitStartedAt: store.splitStartedAt,
+      uidTrackedFrom: store.uidTrackedFrom,
       days: store.days,
     }),
     onRemote: (payload) => {
@@ -335,6 +365,7 @@ export function createAdminAnalytics(
       store.salt = merged.salt;
       store.startedAt = merged.startedAt;
       store.splitStartedAt = merged.splitStartedAt || store.splitStartedAt;
+      store.uidTrackedFrom = merged.uidTrackedFrom || store.uidTrackedFrom;
       store.days = merged.days;
       dirty = true;
     },
@@ -379,6 +410,14 @@ export function createAdminAnalytics(
       .digest("hex")
       .slice(0, 20);
 
+  /** 날짜를 넣지 않은 해시 — 다른 날에도 같은 손님인지 알아보는 용도(첫 방문 판별) */
+  const stableVisitorHashFor = (req: Request) =>
+    crypto
+      .createHash("sha256")
+      .update(`${store.salt}|uid|${clientIp(req)}`)
+      .digest("hex")
+      .slice(0, 20);
+
   /** 이 요청이 순수 외부 고객 / 관리자·점검(사람) / 자동 점검·봇 중 무엇인지 판별합니다. */
   const classify = (req: Request): TrafficKind => {
     if (String(req.headers["x-internal-audit"] || "").trim() === "1") return "admin";
@@ -409,6 +448,7 @@ export function createAdminAnalytics(
         } else {
           day.customerHits = (Number(day.customerHits) || 0) + 1;
           pushUnique((day.customerVisitors = day.customerVisitors || []), visitorHash);
+          pushUnique((day.customerUids = day.customerUids || []), stableVisitorHashFor(req));
           day.hits += 1;
           pushUnique(day.visitors, visitorHash);
         }
@@ -700,6 +740,24 @@ export function createAdminAnalytics(
       days: legacyKeys.length,
     };
 
+    /**
+     * 그날 순수 외부 고객 중 '그날 이전 날짜에는 한 번도 기록이 없던' 첫 방문 신규 고객 수.
+     * 날짜와 무관한 방문자 해시(customerUids)를 날짜별로 비교해 셉니다.
+     */
+    const countNewCustomers = (dayKey: string): number => {
+      const day = store.days[dayKey];
+      const todayUids = Array.isArray(day?.customerUids) ? day!.customerUids! : [];
+      if (todayUids.length === 0) return 0;
+      const seenBefore = new Set<string>();
+      for (const key of allKeys) {
+        if (key >= dayKey) continue;
+        for (const uid of store.days[key]?.customerUids || []) seenBefore.add(uid);
+      }
+      return todayUids.filter((uid) => !seenBefore.has(uid)).length;
+    };
+    const todayNewVisitors = countNewCustomers(today);
+    const yesterdayNewVisitors = countNewCustomers(kstDateKey(-1));
+
     res.json({
       ok: true,
       site: siteTitle,
@@ -736,6 +794,12 @@ export function createAdminAnalytics(
         },
       },
       legacy,
+      /** 오늘 순수 외부 고객 중 첫 방문 신규 고객 수 (오늘 고객 옆 괄호 숫자) */
+      todayNewVisitors,
+      /** 어제 순수 외부 고객 중 첫 방문 신규 고객 수 */
+      yesterdayNewVisitors,
+      /** 날짜 무관 방문자 해시로 첫 방문을 세기 시작한 시각(ISO) */
+      newVisitorTrackingStartedAt: store.uidTrackedFrom || null,
       splitStartedAt: store.splitStartedAt || null,
       /** 이 브라우저가 관리자 기기로 표시돼 있는지 */
       deviceMarked: parseCookies(req)[DEVICE_COOKIE] === "1",
