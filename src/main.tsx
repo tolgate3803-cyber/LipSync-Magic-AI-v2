@@ -55,7 +55,7 @@ function Root() {
     return (
       <AdminDashboard
         siteTitle="건축도면 자동설계"
-        siteSubtitle="jip1.onrender.com · 사장님 전용"
+        siteSubtitle="jip1-hnrh.onrender.com · 사장님 전용"
         accent="#059669"
         eventLabels={ADMIN_EVENT_LABELS}
       />

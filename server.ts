@@ -12,8 +12,20 @@ dotenv.config();
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
+// 무료 대역폭(월 5GB)을 아끼기 위한 정적 파일 캐시 정책.
+// Vite가 붙인 해시가 있는 /assets/*는 영구 캐시, 이름이 고정된 영상·이미지는 하루 캐시.
+const staticCacheHeaders = (res: express.Response, filePath: string) => {
+  if (/[\\/]assets[\\/]/.test(filePath)) {
+    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+  } else if (/\.(mp4|webm|m4a|mp3|jpg|jpeg|png|webp|avif|gif|svg|ico|woff2?)$/i.test(filePath)) {
+    res.setHeader("Cache-Control", "public, max-age=86400");
+  } else {
+    res.setHeader("Cache-Control", "public, max-age=600");
+  }
+};
+
 // Serve public directory statically at the root (guarantees manifest.json and sw.js are served immediately)
-app.use(express.static(path.join(process.cwd(), "public")));
+app.use(express.static(path.join(process.cwd(), "public"), { setHeaders: staticCacheHeaders }));
 
 // Dedicated route for Google Play Store Privacy Policy
 app.get(["/privacy", "/privacy.html", "/privacy-policy"], (req, res) => {
@@ -3344,7 +3356,7 @@ async function startServer() {
       }
       next();
     });
-    app.use(express.static(distPath));
+    app.use(express.static(distPath, { setHeaders: staticCacheHeaders }));
     app.get("*", (req, res) => {
       // 확장자가 붙은 주소는 실제 파일이 있을 때만 응답하고, 없으면 200 대신 404로 알립니다.
       if (/\.[A-Za-z0-9]+$/.test(req.path)) {
