@@ -183,7 +183,8 @@ function round1(value: number): number {
 
 function percentOf(part: number, whole: number): number {
   if (!(whole > 0) || !(part > 0)) return 0;
-  return Math.round((part / whole) * 1000) / 10;
+  // 1% 미만의 작은 사용률도 0%로 보이지 않게 소수 둘째 자리까지 계산합니다.
+  return Math.round((part / whole) * 10000) / 100;
 }
 
 export function createUsageTracker(options: UsageTrackerOptions): UsageTracker {
