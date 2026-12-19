@@ -13,6 +13,7 @@ const ADMIN_EVENT_LABELS: Record<string, string> = {
   blueprint_3d: '도면 3D 변환',
   quote_calc: '견적 산출',
   excel_download: '엑셀 다운로드',
+  excel_order_create: '엑셀 주문 신청(19,000원)',
   pdf_print: '견적서 인쇄·PDF',
   bid_lookup: '나라장터 입찰 조회',
   bidding_lookup: '신청 공고 개찰결과 조회',

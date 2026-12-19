@@ -58,6 +58,8 @@ import { AvatarBriefingSection } from './components/AvatarBriefingSection';
 import BiddingToolsSection from './components/BiddingToolsSection';
 import IntroVideoSection from './components/IntroVideoSection';
 import PageNav, { scrollPageToTop } from './components/PageNav';
+import ExcelPaywallModal from './components/ExcelPaywallModal';
+import { getSavedExcelOrderId, saveExcelOrderId } from './lib/excelOrder';
 
 interface EstimateItem {
   id: string;
@@ -336,6 +338,8 @@ export default function App() {
   const [isAppInstalled, setIsAppInstalled] = useState<boolean>(false);
   const [isInstallModalOpen, setIsInstallModalOpen] = useState<boolean>(false);
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
+  // 엑셀(.xlsx · 14시트) 원본은 19,000원 유료 — 승인된 주문번호가 없으면 입금 안내 모달을 띄운다.
+  const [excelModalOpen, setExcelModalOpen] = useState<boolean>(false);
 
   useEffect(() => {
     const isStandalone = window.matchMedia('(display-mode: standalone)').matches || 
@@ -2143,105 +2147,92 @@ export default function App() {
     ));
   };
 
-  const exportToExcel = async () => {
+  const buildExcelPayload = () => ({
+    estimateItems,
+    softCostItems,
+    estimateTitle,
+    clientName,
+    buildingWidth,
+    buildingLength,
+    buildingHeight,
+    selectedScope,
+    includeVAT,
+    // Master inputs
+    buildingName: masterBuildingName,
+    buildingUsage: masterBuildingUsage,
+    buildingStructure: masterBuildingStructure,
+    landArea: masterLandArea,
+    buildingArea: masterBuildingArea,
+    floorsAbove: masterFloorsAbove,
+    floorsBelow: masterFloorsBelow,
+    buildingHeightMaster: masterBuildingHeight,
+    floorHeight: masterFloorHeight,
+    waterLevel: masterWaterLevel,
+    excavationDepth: masterExcavationDepth,
+    foundationThickness: masterFoundationThickness,
+    roofType: masterRoofType,
+    roofArea: masterRoofArea,
+  });
+
+  // 승인된 주문번호로 14시트 엑셀(.xlsx)을 내려받는다. 서버가 402/403이면 'blocked'(미승인·미입력).
+  const downloadExcelWithOrder = async (orderId: string): Promise<'ok' | 'blocked' | 'failed'> => {
     try {
       const response = await fetch('/api/download-excel', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          estimateItems,
-          softCostItems,
-          estimateTitle,
-          clientName,
-          buildingWidth,
-          buildingLength,
-          buildingHeight,
-          selectedScope,
-          includeVAT,
-          // Master inputs
-          buildingName: masterBuildingName,
-          buildingUsage: masterBuildingUsage,
-          buildingStructure: masterBuildingStructure,
-          landArea: masterLandArea,
-          buildingArea: masterBuildingArea,
-          floorsAbove: masterFloorsAbove,
-          floorsBelow: masterFloorsBelow,
-          buildingHeightMaster: masterBuildingHeight,
-          floorHeight: masterFloorHeight,
-          waterLevel: masterWaterLevel,
-          excavationDepth: masterExcavationDepth,
-          foundationThickness: masterFoundationThickness,
-          roofType: masterRoofType,
-          roofArea: masterRoofArea,
-        }),
+        body: JSON.stringify({ ...buildExcelPayload(), orderId }),
       });
 
+      if (response.status === 402 || response.status === 403) {
+        return 'blocked';
+      }
       if (!response.ok) {
-        throw new Error("Failed to download Excel file via API");
+        throw new Error(`Excel API HTTP ${response.status}`);
       }
 
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      
+
       const safeClientName = (clientName || "견적서").replace(/[\s\/\\?*:[\]]/g, "_");
       link.download = `건축자동프로그램_${safeClientName}_${Date.now()}.xlsx`;
-      
+
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
+      return 'ok';
     } catch (e) {
-      console.warn("API Excel download failed, falling back to legacy form post:", e);
-      try {
-        const form = document.createElement('form');
-        form.method = 'POST';
-        form.action = '/api/download-excel';
-        form.style.display = 'none';
+      console.error("Excel download failed:", e);
+      setErrorHeader("엑셀 다운로드에 실패했습니다. 잠시 후 다시 시도해 주세요.");
+      return 'failed';
+    }
+  };
 
-        const payload = {
-          estimateItems,
-          softCostItems,
-          estimateTitle,
-          clientName,
-          buildingWidth,
-          buildingLength,
-          buildingHeight,
-          selectedScope,
-          includeVAT,
-          // Master inputs
-          buildingName: masterBuildingName,
-          buildingUsage: masterBuildingUsage,
-          buildingStructure: masterBuildingStructure,
-          landArea: masterLandArea,
-          buildingArea: masterBuildingArea,
-          floorsAbove: masterFloorsAbove,
-          floorsBelow: masterFloorsBelow,
-          buildingHeightMaster: masterBuildingHeight,
-          floorHeight: masterFloorHeight,
-          waterLevel: masterWaterLevel,
-          excavationDepth: masterExcavationDepth,
-          foundationThickness: masterFoundationThickness,
-          roofType: masterRoofType,
-          roofArea: masterRoofArea,
-        };
+  // 엑셀(.xlsx · 14시트) 원본은 19,000원 유료 상품.
+  // 승인된 주문번호가 없으면 19,000원 무통장 입금 안내 모달을 띄우고, 있으면 바로 내려받는다.
+  const exportToExcel = async () => {
+    const savedOrderId = getSavedExcelOrderId();
+    if (!savedOrderId) {
+      setExcelModalOpen(true);
+      return;
+    }
+    const result = await downloadExcelWithOrder(savedOrderId);
+    if (result === 'blocked') {
+      // 미승인·취소·없는 주문번호 → 모달에서 상태를 다시 확인하고 새로 신청하게 한다.
+      setExcelModalOpen(true);
+    }
+  };
 
-        const input = document.createElement('input');
-        input.type = 'hidden';
-        input.name = 'data';
-        input.value = JSON.stringify(payload);
-        form.appendChild(input);
-
-        document.body.appendChild(form);
-        form.submit();
-        document.body.removeChild(form);
-      } catch (fallbackErr) {
-        console.error("All Excel export methods failed:", fallbackErr);
-        setErrorHeader("엑셀 다운로드에 실패했습니다.");
-      }
+  // 입금 확인(승인)된 주문이 확인되면 그 주문번호로 엑셀을 내려받고 모달을 닫는다.
+  const handleExcelOrderApproved = async (orderId: string) => {
+    saveExcelOrderId(orderId);
+    const result = await downloadExcelWithOrder(orderId);
+    if (result === 'ok') {
+      setExcelModalOpen(false);
     }
   };
 
@@ -3110,7 +3101,7 @@ export default function App() {
                   </h2>
                 </div>
                 <p className="text-[11px] sm:text-xs font-medium leading-relaxed text-[#E7E2D8]">
-                  바닥면적만 넣으면 42개 공정 공사비와 엑셀 견적서가 바로 나오고, 나라장터에 올라온 건축·설계 입찰공고는 앱 안에서 바로 확인합니다. 회원가입·결제 없이 무료입니다.
+                  바닥면적만 넣으면 42개 공정 공사비가 바로 계산되고, 나라장터에 올라온 건축·설계 입찰공고는 앱 안에서 바로 확인합니다. 견적 계산·A4 인쇄/PDF·입찰공고 조회는 회원가입 없이 무료입니다. (엑셀 원본 .xlsx·14시트 다운로드만 19,000원)
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
@@ -3153,7 +3144,7 @@ export default function App() {
               <ol className="mt-3 space-y-2 text-xs text-[#302B26] font-medium leading-relaxed list-decimal pl-4">
                 <li><strong className="text-[#1C1917]">견적 확인</strong> — 1번 [스마트 견적 &amp; 엑셀]에서 바닥면적·층수를 넣으면 42개 공정 금액이 바로 계산됩니다. 등급별 평당 단가도 함께 비교해 보세요.</li>
                 <li><strong className="text-[#1C1917]">도면 올리기</strong> — 아래 [뒷장]으로 2번 [도면 3D 변환기]에 가서 평면도 사진을 올리고 '3D 완공 실물 가상 렌더링하기'를 누릅니다. AI 이미지 서비스에 연결되지 않으면 가짜 그림 대신 안내가 표시됩니다.</li>
-                <li><strong className="text-[#1C1917]">출력·상담</strong> — '견적서 인쇄 / PDF 저장'으로 A4 견적서를 만들고, '상담·문의'로 바로 문의합니다. 엑셀 파일도 내려받을 수 있습니다.</li>
+                <li><strong className="text-[#1C1917]">출력·상담</strong> — '견적서 인쇄 / PDF 저장'으로 A4 견적서를 무료로 만들고, '상담·문의'로 바로 문의합니다. 엑셀 원본(.xlsx·14시트)은 19,000원 무통장 입금 후 입금 확인을 받으면 내려받을 수 있습니다.</li>
               </ol>
               <p className="mt-3 text-[11px] text-[#5F574F] font-bold">화면 순서: 1번 스마트 견적 &amp; 엑셀 · 2번 도면 3D 변환기 · 3번 유튜브 동영상 · 4번 아바타 브리핑</p>
             </details>
@@ -5084,7 +5075,8 @@ export default function App() {
                   onClick={exportToExcel}
                   className="w-full min-h-[48px] py-3.5 bg-[#059669] hover:bg-[#047857] text-white font-extrabold rounded-xl shadow-sm transition-colors flex items-center justify-center gap-2 text-xs border-none cursor-pointer"
                 >
-                  <FileDown size={16} /> 정식 엑셀 파일 다운로드 (.xlsx)
+                  <FileDown size={16} /> 정식 엑셀 파일 다운로드 (.xlsx · 14시트)
+                  <span className="rounded-md bg-white/20 px-1.5 py-0.5 text-[10px] font-extrabold">19,000원</span>
                 </button>
                 <button
                   type="button"
@@ -7045,6 +7037,12 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+      <ExcelPaywallModal
+        open={excelModalOpen}
+        onClose={() => setExcelModalOpen(false)}
+        onApproved={(orderId) => { void handleExcelOrderApproved(orderId); }}
+        estimateTitle={estimateTitle}
+      />
       <PageNav activeTab={activeTab} onChange={(id) => { setActiveTab(id); scrollPageToTop(); }} />
     </div>
   );

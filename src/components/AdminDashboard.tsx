@@ -82,6 +82,45 @@ type BlockedCompany = {
   noticeName: string;
 };
 
+/** 엑셀(.xlsx · 14시트) 유료 다운로드 주문 (19,000원 · 무통장 입금) */
+type ExcelOrder = {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  name: string;
+  contact: string;
+  estimateTitle: string;
+  amount: number;
+  status: string;
+  approvedAt: string;
+  rejectedAt: string;
+  rejectReason: string;
+  downloadCount: number;
+  lastDownloadedAt: string;
+};
+
+const excelStatusLabel = (status: string) => {
+  switch (status) {
+    case "approved":
+      return "입금 확인 · 승인 완료";
+    case "rejected":
+      return "취소";
+    default:
+      return "입금 확인 대기";
+  }
+};
+
+const excelStatusTone = (status: string) => {
+  switch (status) {
+    case "approved":
+      return "border-[#059669]/40 bg-[#D1FAE5] text-[#064E3B]";
+    case "rejected":
+      return "border-[#BE123C]/40 bg-[#FECDD3] text-[#9F1239]";
+    default:
+      return "border-[#D97706]/40 bg-[#FEF3C7] text-[#92400E]";
+  }
+};
+
 const won = (value: number | undefined) =>
   typeof value === "number" ? value.toLocaleString("ko-KR") : "-";
 
@@ -271,6 +310,11 @@ export default function AdminDashboard({
   const appsRetryRef = useRef(0);
   const [appsError, setAppsError] = useState("");
   const [appsBusyId, setAppsBusyId] = useState("");
+  /** 엑셀 유료 주문(19,000원) */
+  const [excelOrders, setExcelOrders] = useState<ExcelOrder[]>([]);
+  const [excelOrdersError, setExcelOrdersError] = useState("");
+  const [excelStorageError, setExcelStorageError] = useState("");
+  const [excelBusyId, setExcelBusyId] = useState("");
   const [memoDrafts, setMemoDrafts] = useState<Record<string, string>>({});
   /** 추천 예상가·분석 메모 입력 중인 값(저장 전) */
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
@@ -320,6 +364,32 @@ export default function AdminDashboard({
       }
     } catch {
       setAppsError("신청 내역을 불러오지 못했습니다.");
+    }
+  }, []);
+
+  const loadExcelOrders = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/excel-orders", {
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: AbortSignal.timeout(15000),
+      });
+      if (res.status === 401) {
+        setPhase("login");
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        items?: ExcelOrder[];
+        storage?: { enabled?: boolean; state?: string; lastError?: string | null };
+      };
+      if (data?.ok) {
+        setExcelOrders(Array.isArray(data.items) ? data.items : []);
+        setExcelStorageError(data.storage?.state === "error" ? data.storage.lastError || "연결 오류" : "");
+        setExcelOrdersError("");
+      }
+    } catch {
+      setExcelOrdersError("엑셀 주문 내역을 불러오지 못했습니다.");
     }
   }, []);
 
@@ -438,12 +508,14 @@ export default function AdminDashboard({
   useEffect(() => {
     if (phase !== "stats") return;
     void loadApps();
+    void loadExcelOrders();
     const timer = window.setInterval(() => {
       loadStats().catch(() => {});
       loadApps().catch(() => {});
+      loadExcelOrders().catch(() => {});
     }, 60000);
     return () => window.clearInterval(timer);
-  }, [phase, loadStats, loadApps]);
+  }, [phase, loadStats, loadApps, loadExcelOrders]);
 
   const login = async () => {
     if (busy) return;
@@ -712,6 +784,45 @@ export default function AdminDashboard({
       setAppsError("서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.");
     } finally {
       setBlockBusy("");
+    }
+  };
+
+  /** 엑셀 주문 입금 확인 · 승인(approve) 또는 취소(reject) */
+  const decideExcelOrder = async (order: ExcelOrder, action: "approve" | "reject") => {
+    if (excelBusyId) return;
+    if (
+      action === "reject" &&
+      !window.confirm(
+        `${order.name}님의 엑셀 주문(${order.id})을 취소할까요? 취소하면 이 주문번호로는 엑셀을 내려받을 수 없습니다.`,
+      )
+    ) {
+      return;
+    }
+    setExcelBusyId(order.id);
+    setExcelOrdersError("");
+    try {
+      const res = await fetch(`/api/admin/excel-orders/${encodeURIComponent(order.id)}/${action}`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(15000),
+        body: JSON.stringify(action === "reject" ? { reason: "관리자 취소" } : {}),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        item?: ExcelOrder;
+        error?: string;
+      };
+      if (!res.ok || !data?.ok || !data.item) {
+        setExcelOrdersError(data?.error || "처리에 실패했습니다.");
+        return;
+      }
+      const saved = data.item;
+      setExcelOrders((prev) => prev.map((row) => (row.id === saved.id ? saved : row)));
+    } catch {
+      setExcelOrdersError("서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+    } finally {
+      setExcelBusyId("");
     }
   };
 
@@ -1099,6 +1210,131 @@ export default function AdminDashboard({
               <p className="mt-2 text-[12px] leading-relaxed text-[#8A8378]">
                 분리 전 날짜는 고객·관리자를 나눠 두지 않아 ‘합산’으로 표시합니다.
               </p>
+            </section>
+
+            <section className="mt-8">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-extrabold tracking-tight">
+                  📊 엑셀 다운로드 유료 주문 (19,000원){" "}
+                  <span className="text-[13px] font-bold text-[#8A8378]">
+                    ({excelOrders.length}건
+                    {excelOrders.filter((o) => o.status === "pending").length > 0
+                      ? ` · 입금 확인 대기 ${excelOrders.filter((o) => o.status === "pending").length}건`
+                      : ""}
+                    )
+                  </span>
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => void loadExcelOrders()}
+                  className="rounded-xl border border-[#D8CFC0] bg-white px-3 py-2 text-[13px] font-bold text-[#3F3A33]"
+                >
+                  엑셀 주문 새로고침
+                </button>
+              </div>
+              <p className="mt-1 text-[12.5px] leading-relaxed text-[#8A8378]">
+                손님이 엑셀(.xlsx · 14시트) 다운로드에서 신청한 19,000원 무통장 입금 주문입니다.
+                입금 계좌: 국민은행 666202-01-980099 (예금주 김상술) · 입금자명: 이름 뒤에 (건축엑셀).
+                입금을 확인하면 [입금 확인 · 승인]을 눌러 주세요. 승인된 주문번호로만 엑셀 다운로드가 열립니다.
+              </p>
+              {excelOrdersError ? (
+                <p className="mt-2 rounded-xl bg-[#FDECEC] px-3 py-2 text-[12.5px] font-semibold text-[#B3261E]">
+                  {excelOrdersError}
+                </p>
+              ) : null}
+              {excelStorageError ? (
+                <p className="mt-2 rounded-xl bg-[#FFF7E6] px-3 py-2 text-[12.5px] font-medium text-[#8A5A00]">
+                  저장소 연결이 잠시 불안정합니다({excelStorageError}). 목록이 비어 보이면 [엑셀 주문 새로고침]을
+                  한 번 더 눌러 주세요.
+                </p>
+              ) : null}
+
+              {excelOrders.length === 0 ? (
+                <p className="mt-3 rounded-2xl border border-dashed border-[#D8CFC0] bg-white px-4 py-6 text-center text-sm text-[#8A8378]">
+                  아직 엑셀 유료 주문이 없습니다. 손님이 신청하면 여기에 표시됩니다.
+                </p>
+              ) : (
+                <div className="mt-3 flex flex-col gap-3">
+                  {excelOrders.map((order) => (
+                    <div key={order.id} className="rounded-2xl border border-[#E0D6C4] bg-white p-4">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <p className="text-[15px] font-extrabold text-[#1C1917]">
+                            {order.name}{" "}
+                            <span className="ml-1 text-[12.5px] font-bold tabular-nums text-[#5B554C]">
+                              {order.contact}
+                            </span>
+                          </p>
+                          <p className="mt-0.5 text-[12.5px] text-[#6B6459]">
+                            주문번호{" "}
+                            <span className="font-bold tabular-nums text-[#064E3B]">{order.id}</span>{" "}
+                            · {order.amount.toLocaleString("ko-KR")}원
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-[12px] text-[#8A8378]">
+                            {new Date(order.createdAt).toLocaleString("ko-KR", { hour12: false })}
+                          </p>
+                          <span
+                            className={`mt-1 inline-block rounded-md border px-2 py-0.5 text-[11.5px] font-extrabold ${excelStatusTone(order.status)}`}
+                          >
+                            {excelStatusLabel(order.status)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 text-[12.5px] text-[#3F3A33] sm:grid-cols-2">
+                        <p>
+                          <span className="font-bold text-[#6B6459]">견적서</span>{" "}
+                          {order.estimateTitle || "-"}
+                        </p>
+                        <p>
+                          <span className="font-bold text-[#6B6459]">다운로드</span>{" "}
+                          {order.downloadCount > 0
+                            ? `${order.downloadCount}회 · 마지막 ${new Date(order.lastDownloadedAt).toLocaleString("ko-KR", { hour12: false })}`
+                            : "아직 없음"}
+                        </p>
+                        {order.approvedAt ? (
+                          <p>
+                            <span className="font-bold text-[#6B6459]">승인 시각</span>{" "}
+                            {new Date(order.approvedAt).toLocaleString("ko-KR", { hour12: false })}
+                          </p>
+                        ) : null}
+                        {order.rejectedAt ? (
+                          <p>
+                            <span className="font-bold text-[#6B6459]">취소 시각</span>{" "}
+                            {new Date(order.rejectedAt).toLocaleString("ko-KR", { hour12: false })}
+                            {order.rejectReason ? ` (${order.rejectReason})` : ""}
+                          </p>
+                        ) : null}
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {order.status !== "approved" && (
+                          <button
+                            type="button"
+                            onClick={() => void decideExcelOrder(order, "approve")}
+                            disabled={excelBusyId === order.id}
+                            className="min-h-[40px] rounded-xl border border-[#059669] bg-[#059669] px-3.5 py-2 text-[12.5px] font-extrabold text-white hover:bg-[#047857] disabled:opacity-50"
+                          >
+                            입금 확인 · 승인
+                          </button>
+                        )}
+                        {order.status !== "rejected" && (
+                          <button
+                            type="button"
+                            onClick={() => void decideExcelOrder(order, "reject")}
+                            disabled={excelBusyId === order.id}
+                            className="min-h-[40px] rounded-xl border border-[#BE123C]/40 bg-white px-3.5 py-2 text-[12.5px] font-bold text-[#9F1239] hover:bg-[#FDECEC] disabled:opacity-50"
+                          >
+                            취소
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
 
             <section className="mt-8">

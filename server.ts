@@ -6,6 +6,7 @@ import { GoogleGenAI } from "@google/genai";
 import XLSX from "xlsx-js-style";
 import { createAdminAnalytics } from "./server-analytics";
 import { registerBiddingApplications } from "./bidding-applications";
+import { registerExcelOrders } from "./excel-orders";
 
 dotenv.config();
 
@@ -75,6 +76,13 @@ const analytics = createAdminAnalytics(app, {
 // 입찰 분석·자문 신청 접수(공개)와 사장님 전용 신청 관리(/api/admin/bidding-applications).
 // 신청 내역은 방문 통계와 같은 Firestore 문서 방식으로 영구 보관된다.
 const biddingApps = registerBiddingApplications(app, {
+  requireAdmin: analytics.requireAdmin,
+  event: analytics.event,
+});
+
+// 건축견적 엑셀(.xlsx · 14시트) 유료 다운로드 주문(19,000원 · 무통장 입금) 접수와 사장님 전용 관리.
+// 승인된 주문번호(orderId)가 있을 때만 아래 /api/download-excel 이 엑셀을 만들어 줍니다.
+const excelOrders = registerExcelOrders(app, {
   requireAdmin: analytics.requireAdmin,
   event: analytics.event,
 });
@@ -1361,19 +1369,31 @@ app.post("/api/youtube/creator-optimize", async (req, res) => {
 });
 
 // Server-side direct excel generation & streaming download endpoint
-app.post("/api/download-excel", (req, res) => {
-  analytics.event("excel_download");
+// ※ 14시트 엑셀(.xlsx) 원본은 19,000원 유료 상품입니다.
+//   화면의 견적 계산·A4 인쇄/PDF·입찰공고 조회는 무료이고, 이 엔드포인트만
+//   사장님이 입금 확인(승인)한 주문번호(orderId)가 있을 때 열립니다.
+//   승인 전·없는 주문번호는 402/403으로 거절합니다.
+app.post("/api/download-excel", async (req, res) => {
   try {
-    let payload = req.body;
+    let payload = req.body || {};
     
     // Support both stringified data parameter (from HTML form post) and direct JSON body
-    if (req.body.data) {
+    if (req.body?.data) {
       try {
         payload = JSON.parse(req.body.data);
       } catch (e) {
         console.warn("Failed to parse stringified form data parameter, utilizing raw body.", e);
       }
     }
+
+    // 유료 잠금 확인 — 승인된 주문번호가 있어야 엑셀을 만든다.
+    const forwardedIp = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() || req.ip || "unknown";
+    const gate = await excelOrders.verifyApprovedOrder(req.body?.orderId ?? payload?.orderId, forwardedIp);
+    if (!gate.ok || !gate.order) {
+      res.status(gate.httpStatus || 402).json({ ok: false, code: gate.code || "payment_required", error: gate.error });
+      return;
+    }
+    analytics.event("excel_download");
     
     const { 
       estimateItems, 
@@ -2868,6 +2888,8 @@ app.post("/api/download-excel", (req, res) => {
     res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(filename)}"`);
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     res.send(buffer);
+    // 다운로드 기록(횟수·마지막 시각)은 응답을 막지 않도록 뒤에서 저장한다.
+    void excelOrders.markDownloaded(gate.order.id);
   } catch (error) {
     console.error("Excel generation error:", error);
     res.status(500).send("Excel generation failed.");
@@ -3373,6 +3395,10 @@ async function startServer() {
   ]);
   await Promise.race([
     biddingApps.ready,
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
+  await Promise.race([
+    excelOrders.ready,
     new Promise((resolve) => setTimeout(resolve, 4000)),
   ]);
 
