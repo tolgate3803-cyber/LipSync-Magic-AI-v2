@@ -59,7 +59,7 @@ import BiddingToolsSection from './components/BiddingToolsSection';
 import IntroVideoSection from './components/IntroVideoSection';
 import PageNav, { scrollPageToTop } from './components/PageNav';
 import ExcelPaywallModal from './components/ExcelPaywallModal';
-import { getSavedExcelOrderId, saveExcelOrderId } from './lib/excelOrder';
+import { getSavedExcelOrderId, saveExcelOrderId, getSavedCalcOrderId, saveCalcOrderId, getFreeCalcUsed, saveFreeCalcUsed } from './lib/excelOrder';
 
 interface EstimateItem {
   id: string;
@@ -338,8 +338,90 @@ export default function App() {
   const [isAppInstalled, setIsAppInstalled] = useState<boolean>(false);
   const [isInstallModalOpen, setIsInstallModalOpen] = useState<boolean>(false);
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
-  // 엑셀(.xlsx · 14시트) 원본은 19,000원 유료 — 승인된 주문번호가 없으면 입금 안내 모달을 띄운다.
-  const [excelModalOpen, setExcelModalOpen] = useState<boolean>(false);
+  // 유료 경계 — 맞춤 계산 이용권 10,000원(calc) · 엑셀(.xlsx·14시트) 다운로드 50,000원(excel)
+  //  · 첫 화면 기본 샘플 견적표 · 무료 체험 1회 맞춤 계산(AI 자연어/평수·층수) · 나라장터 입찰공고 조회 = 무료
+  //  · 무료 1회 소진 후 추가 맞춤 계산 · 조건 변경 재계산 · A4 인쇄/PDF = 맞춤 계산 이용권(10,000원) 또는 엑셀(50,000원) 승인 주문
+  //  · 엑셀(.xlsx·14시트) 다운로드 = 엑셀 50,000원 승인 주문 전용
+  const [paywallProduct, setPaywallProduct] = useState<'calc' | 'excel' | null>(null);
+  const [calcUnlocked, setCalcUnlocked] = useState<boolean>(false);
+  const [excelUnlocked, setExcelUnlocked] = useState<boolean>(false);
+  const [freeCalcUsed, setFreeCalcUsed] = useState<boolean>(() => getFreeCalcUsed());
+
+  // 무료 체험(맞춤 계산 1회)을 화면에서 사용 처리하고, 서버 쿠키도 함께 소진한다.
+  const markFreeCalcUsedLocal = () => {
+    setFreeCalcUsed(true);
+    saveFreeCalcUsed();
+  };
+  const markFreeCalcUsed = () => {
+    markFreeCalcUsedLocal();
+    void fetch('/api/calc-access', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ consumeFreeTrial: true }),
+    }).catch(() => {});
+  };
+  // 조건 변경처럼 화면에서 바로 다시 계산하는 동작의 잠금 확인. (무료 1회는 통과 후 소진)
+  const checkCalcAllowed = (): boolean => {
+    if (calcUnlocked) return true;
+    if (!freeCalcUsed) {
+      markFreeCalcUsed();
+      return true;
+    }
+    setPaywallProduct('calc');
+    return false;
+  };
+  // 서버 맞춤 계산 API(/api/generate-quote · /api/generate-text-quote)에 넘길 승인 주문번호
+  const calcOrderIdForRequest = (): string | undefined => {
+    if (excelUnlocked) {
+      const excelId = getSavedExcelOrderId();
+      if (excelId) return excelId;
+    }
+    const calcId = getSavedCalcOrderId();
+    return calcId || undefined;
+  };
+
+  // 저장된 승인 주문(엑셀 50,000원 / 맞춤 계산 10,000원)이 있으면 이용 권한을 켠다.
+  // 엑셀(50,000원) 승인 주문이 있으면 화면 맞춤 계산도 함께 이용 가능하다.
+  useEffect(() => {
+    let cancelled = false;
+    const fetchOrder = async (id: string): Promise<any | null> => {
+      if (!id) return null;
+      try {
+        const res = await fetch(`/api/excel-orders/${encodeURIComponent(id)}`, { cache: 'no-store' });
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => ({}));
+        return data?.ok ? data.order : null;
+      } catch {
+        return null;
+      }
+    };
+    void (async () => {
+      let hasExcel = false;
+      let hasCalc = false;
+      const excelId = getSavedExcelOrderId();
+      if (excelId) {
+        const o = await fetchOrder(excelId);
+        if (o?.status === 'approved' && (o.productType === 'excel' || !o.productType)) {
+          hasExcel = true;
+          hasCalc = true;
+        }
+      }
+      const calcId = getSavedCalcOrderId();
+      if (calcId) {
+        const o = await fetchOrder(calcId);
+        if (o?.status === 'approved' && (o.productType === 'calc' || o.productType === 'excel')) {
+          hasCalc = true;
+        }
+      }
+      if (!cancelled) {
+        setExcelUnlocked(hasExcel);
+        setCalcUnlocked(hasCalc);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const isStandalone = window.matchMedia('(display-mode: standalone)').matches || 
@@ -807,6 +889,8 @@ export default function App() {
       return;
     }
     const specs = specsToSync || buildGenSpecs;
+    // 조건 변경 재계산: 무료 체험 1회 소진 후에는 승인된 calc/excel 주문이 있어야 한다.
+    if (!checkCalcAllowed()) return;
 
     const footprintSqm = Math.round(specs.footprintAreaSqm || 396.7);
     const siteSqm = Math.round(specs.siteAreaSqm || 661.2);
@@ -1216,16 +1300,27 @@ export default function App() {
     length: number,
     height: number
   ) => {
+    // 맞춤 계산 잠금: 무료 체험 1회 소진 후에는 승인된 calc/excel 주문이 있어야 다시 계산할 수 있다.
+    if (!calcUnlocked && freeCalcUsed) {
+      setPaywallProduct('calc');
+      return;
+    }
     setIsGeneratingQuote(true);
     setErrorHeader(null);
     try {
-      // 서버 호출은 분석 기록(통계)·참고용이며, 실패해도 치수 기반 견적은 그대로 진행합니다.
+      // 서버 호출은 분석 기록(통계)·권한 확인용이며, 실패해도 치수 기반 견적은 그대로 진행합니다.
       try {
-        await fetch("/api/generate-quote", {
+        const quoteRes = await fetch("/api/generate-quote", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ base64Image, floorPlan, elevation, schematic, width, length, height }),
+          body: JSON.stringify({ base64Image, floorPlan, elevation, schematic, width, length, height, orderId: calcOrderIdForRequest() }),
         });
+        if (quoteRes.status === 402) {
+          markFreeCalcUsedLocal();
+          setPaywallProduct('calc');
+          return;
+        }
+        if (quoteRes.ok && !calcUnlocked) markFreeCalcUsedLocal();
       } catch (e) {
         console.warn("Dimension quote API unavailable, using local calculation:", e);
       }
@@ -1246,17 +1341,28 @@ export default function App() {
   };
 
   const generateDetailedQuoteFromText = async (promptText: string) => {
+    // 맞춤 계산 잠금: 무료 체험 1회 소진 후에는 승인된 calc/excel 주문이 있어야 다시 계산할 수 있다.
+    if (!calcUnlocked && freeCalcUsed) {
+      setPaywallProduct('calc');
+      return;
+    }
     setIsGeneratingTextQuote(true);
     setErrorHeader(null);
     try {
       const res = await fetch("/api/generate-text-quote", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: promptText }),
+        body: JSON.stringify({ prompt: promptText, orderId: calcOrderIdForRequest() }),
       });
+      if (res.status === 402) {
+        markFreeCalcUsedLocal();
+        setPaywallProduct('calc');
+        return;
+      }
       if (!res.ok) {
         throw new Error("Failed to generate detailed quote from text");
       }
+      if (!calcUnlocked) markFreeCalcUsedLocal();
       const responseData = await res.json();
 
       // 1) 문장에서 읽은 건축물 정보를 '건축물 기본 입력 정보'에 반영하고 42개 공정표를 다시 계산합니다.
@@ -2069,6 +2175,7 @@ export default function App() {
   };
 
   const addEstimateItem = () => {
+    if (!checkCalcAllowed()) return;
     const newItem: EstimateItem = {
       id: Date.now().toString(),
       category: "기초공사",
@@ -2082,6 +2189,7 @@ export default function App() {
   };
 
   const deleteEstimateItem = (id: string) => {
+    if (!checkCalcAllowed()) return;
     if (estimateItems.length <= 1) {
       setErrorHeader("최소 한 개의 품목은 유지해야 합니다.");
       return;
@@ -2090,6 +2198,7 @@ export default function App() {
   };
 
   const updateEstimateItem = (id: string, field: keyof EstimateItem, value: any) => {
+    if (!checkCalcAllowed()) return;
     setEstimateItems(estimateItems.map(item => {
       if (item.id === id) {
         return { ...item, [field]: value };
@@ -2099,6 +2208,7 @@ export default function App() {
   };
 
   const addSoftCostItem = () => {
+    if (!checkCalcAllowed()) return;
     const newItem: EstimateItem = {
       id: Date.now().toString(),
       category: "부대비용",
@@ -2113,6 +2223,7 @@ export default function App() {
   };
 
   const deleteSoftCostItem = (id: string) => {
+    if (!checkCalcAllowed()) return;
     if (softCostItems.length <= 1) {
       setErrorHeader("최소 한 개의 부대비용 품목은 유지해야 합니다.");
       return;
@@ -2121,6 +2232,7 @@ export default function App() {
   };
 
   const updateSoftCostItem = (id: string, field: keyof EstimateItem, value: any) => {
+    if (!checkCalcAllowed()) return;
     setSoftCostItems(softCostItems.map(item => {
       if (item.id === id) {
         return { ...item, [field]: value };
@@ -2130,6 +2242,7 @@ export default function App() {
   };
 
   const loadQuoteTemplate = (index: number) => {
+    if (!checkCalcAllowed()) return;
     const template = QUOTE_TEMPLATES[index];
     setEstimateTitle(template.title);
     // 표준 공정 id(c1…)를 유지해야 현재 입력한 면적·층수로 수량이 다시 계산된다.
@@ -2212,28 +2325,38 @@ export default function App() {
     }
   };
 
-  // 엑셀(.xlsx · 14시트) 원본은 19,000원 유료 상품.
-  // 승인된 주문번호가 없으면 19,000원 무통장 입금 안내 모달을 띄우고, 있으면 바로 내려받는다.
+  // 엑셀(.xlsx · 14시트) 원본은 50,000원 유료 상품(productType: 'excel').
+  // 승인된 엑셀 주문번호가 없으면 50,000원 무통장 입금 안내 모달을 띄우고, 있으면 바로 내려받는다.
   const exportToExcel = async () => {
     const savedOrderId = getSavedExcelOrderId();
     if (!savedOrderId) {
-      setExcelModalOpen(true);
+      setPaywallProduct('excel');
       return;
     }
     const result = await downloadExcelWithOrder(savedOrderId);
     if (result === 'blocked') {
-      // 미승인·취소·없는 주문번호 → 모달에서 상태를 다시 확인하고 새로 신청하게 한다.
-      setExcelModalOpen(true);
+      // 미승인·취소·없는 주문이거나 10,000원 맞춤 계산 주문 → 모달에서 엑셀 주문을 안내한다.
+      setPaywallProduct('excel');
     }
   };
 
-  // 입금 확인(승인)된 주문이 확인되면 그 주문번호로 엑셀을 내려받고 모달을 닫는다.
+  // 엑셀 50,000원 주문이 승인되면 그 주문번호로 엑셀을 내려받고 모달을 닫는다.
+  // (엑셀 승인 주문이 있으면 화면 맞춤 계산도 함께 이용 가능)
   const handleExcelOrderApproved = async (orderId: string) => {
     saveExcelOrderId(orderId);
+    setExcelUnlocked(true);
+    setCalcUnlocked(true);
     const result = await downloadExcelWithOrder(orderId);
     if (result === 'ok') {
-      setExcelModalOpen(false);
+      setPaywallProduct(null);
     }
+  };
+
+  // 맞춤 계산 이용권 10,000원 주문이 승인되면 잠금을 풀고 모달을 닫는다.
+  const handleCalcOrderApproved = (orderId: string) => {
+    saveCalcOrderId(orderId);
+    setCalcUnlocked(true);
+    setPaywallProduct(null);
   };
 
   const sendToVoiceBriefing = () => {
@@ -3101,7 +3224,7 @@ export default function App() {
                   </h2>
                 </div>
                 <p className="text-[11px] sm:text-xs font-medium leading-relaxed text-[#E7E2D8]">
-                  바닥면적만 넣으면 42개 공정 공사비가 바로 계산되고, 나라장터에 올라온 건축·설계 입찰공고는 앱 안에서 바로 확인합니다. 견적 계산·A4 인쇄/PDF·입찰공고 조회는 회원가입 없이 무료입니다. (엑셀 원본 .xlsx·14시트 다운로드만 19,000원)
+                  바닥면적만 넣으면 42개 공정 공사비가 바로 계산되고, 나라장터에 올라온 건축·설계 입찰공고는 앱 안에서 바로 확인합니다. 첫 화면 기본 샘플 견적표와 무료 체험 1회 맞춤 계산(AI 자연어·평수/층수), 나라장터 입찰공고 조회는 회원가입 없이 무료입니다. (추가 맞춤 계산·조건 변경 재계산·A4 인쇄/PDF 이용권 10,000원 · 엑셀 원본 .xlsx·14시트 다운로드 50,000원)
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
@@ -3144,7 +3267,7 @@ export default function App() {
               <ol className="mt-3 space-y-2 text-xs text-[#302B26] font-medium leading-relaxed list-decimal pl-4">
                 <li><strong className="text-[#1C1917]">견적 확인</strong> — 1번 [스마트 견적 &amp; 엑셀]에서 바닥면적·층수를 넣으면 42개 공정 금액이 바로 계산됩니다. 등급별 평당 단가도 함께 비교해 보세요.</li>
                 <li><strong className="text-[#1C1917]">도면 올리기</strong> — 아래 [뒷장]으로 2번 [도면 3D 변환기]에 가서 평면도 사진을 올리고 '3D 완공 실물 가상 렌더링하기'를 누릅니다. AI 이미지 서비스에 연결되지 않으면 가짜 그림 대신 안내가 표시됩니다.</li>
-                <li><strong className="text-[#1C1917]">출력·상담</strong> — '견적서 인쇄 / PDF 저장'으로 A4 견적서를 무료로 만들고, '상담·문의'로 바로 문의합니다. 엑셀 원본(.xlsx·14시트)은 19,000원 무통장 입금 후 입금 확인을 받으면 내려받을 수 있습니다.</li>
+                <li><strong className="text-[#1C1917]">출력·상담</strong> — 첫 화면 기본 샘플과 무료 체험 1회 맞춤 계산은 무료입니다. 무료 1회를 사용한 뒤 추가 맞춤 계산·조건 변경 재계산·A4 인쇄/PDF는 맞춤 계산 이용권 10,000원, 엑셀 원본(.xlsx·14시트)은 엑셀 다운로드 50,000원을 무통장 입금하고 입금 확인을 받으면 이용할 수 있습니다.</li>
               </ol>
               <p className="mt-3 text-[11px] text-[#5F574F] font-bold">화면 순서: 1번 스마트 견적 &amp; 엑셀 · 2번 도면 3D 변환기 · 3번 유튜브 동영상 · 4번 아바타 브리핑</p>
             </details>
@@ -3935,7 +4058,7 @@ export default function App() {
                       type="number"
                       id="master-land-area"
                       value={masterLandArea}
-                      onChange={(e) => { markManualInput(); setMasterLandArea(parseFloat(e.target.value) || 0); }}
+                      onChange={(e) => { if (!checkCalcAllowed()) return; markManualInput(); setMasterLandArea(parseFloat(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -3947,6 +4070,7 @@ export default function App() {
                         id="master-pyung-area"
                         value={masterPyungArea}
                         onChange={(e) => {
+                          if (!checkCalcAllowed()) return;
                           markManualInput();
                           const pyung = parseFloat(e.target.value) || 0;
                           setMasterPyungArea(pyung);
@@ -3966,6 +4090,7 @@ export default function App() {
                         id="master-building-area"
                         value={masterBuildingArea}
                         onChange={(e) => {
+                          if (!checkCalcAllowed()) return;
                           markManualInput();
                           const area = parseFloat(e.target.value) || 0;
                           setMasterBuildingArea(area);
@@ -3985,7 +4110,7 @@ export default function App() {
                       type="number"
                       id="master-floors-above"
                       value={masterFloorsAbove}
-                      onChange={(e) => { markManualInput(); setMasterFloorsAbove(parseInt(e.target.value) || 0); }}
+                      onChange={(e) => { if (!checkCalcAllowed()) return; markManualInput(); setMasterFloorsAbove(parseInt(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -3995,7 +4120,7 @@ export default function App() {
                       type="number"
                       id="master-floors-below"
                       value={masterFloorsBelow}
-                      onChange={(e) => { markManualInput(); setMasterFloorsBelow(parseInt(e.target.value) || 0); }}
+                      onChange={(e) => { if (!checkCalcAllowed()) return; markManualInput(); setMasterFloorsBelow(parseInt(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -4005,7 +4130,7 @@ export default function App() {
                       type="number"
                       id="master-building-height"
                       value={masterBuildingHeight}
-                      onChange={(e) => { markManualInput(); setMasterBuildingHeight(parseFloat(e.target.value) || 0); }}
+                      onChange={(e) => { if (!checkCalcAllowed()) return; markManualInput(); setMasterBuildingHeight(parseFloat(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -4018,7 +4143,7 @@ export default function App() {
                       step="0.1"
                       id="master-floor-height"
                       value={masterFloorHeight}
-                      onChange={(e) => setMasterFloorHeight(parseFloat(e.target.value) || 0)}
+                      onChange={(e) => { if (!checkCalcAllowed()) return; setMasterFloorHeight(parseFloat(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -4029,7 +4154,7 @@ export default function App() {
                       step="0.1"
                       id="master-water-level"
                       value={masterWaterLevel}
-                      onChange={(e) => setMasterWaterLevel(parseFloat(e.target.value) || 0)}
+                      onChange={(e) => { if (!checkCalcAllowed()) return; setMasterWaterLevel(parseFloat(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -4040,7 +4165,7 @@ export default function App() {
                       step="0.1"
                       id="master-excavation-depth"
                       value={masterExcavationDepth}
-                      onChange={(e) => setMasterExcavationDepth(parseFloat(e.target.value) || 0)}
+                      onChange={(e) => { if (!checkCalcAllowed()) return; setMasterExcavationDepth(parseFloat(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -4052,7 +4177,7 @@ export default function App() {
                       type="number"
                       id="master-foundation-thickness"
                       value={masterFoundationThickness}
-                      onChange={(e) => setMasterFoundationThickness(parseInt(e.target.value) || 0)}
+                      onChange={(e) => { if (!checkCalcAllowed()) return; setMasterFoundationThickness(parseInt(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -4072,7 +4197,7 @@ export default function App() {
                       type="number"
                       id="master-roof-area"
                       value={masterRoofArea}
-                      onChange={(e) => setMasterRoofArea(parseFloat(e.target.value) || 0)}
+                      onChange={(e) => { if (!checkCalcAllowed()) return; setMasterRoofArea(parseFloat(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -4140,7 +4265,7 @@ export default function App() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
                   <button
                     type="button"
-                    onClick={() => setCostTier('economy')}
+                    onClick={() => { if (!checkCalcAllowed()) return; setCostTier('economy'); }}
                     className={`min-h-[84px] p-3.5 rounded-xl border flex flex-col text-left transition-colors relative cursor-pointer ${
                       costTier === 'economy'
                         ? 'bg-stone-200 border-stone-600 shadow-xs'
@@ -4154,7 +4279,7 @@ export default function App() {
 
                   <button
                     type="button"
-                    onClick={() => setCostTier('standard')}
+                    onClick={() => { if (!checkCalcAllowed()) return; setCostTier('standard'); }}
                     className={`min-h-[84px] p-3.5 rounded-xl border flex flex-col text-left transition-colors relative cursor-pointer ${
                       costTier === 'standard'
                         ? 'bg-[#D1FAE5] border-[#059669] shadow-xs'
@@ -4168,7 +4293,7 @@ export default function App() {
 
                   <button
                     type="button"
-                    onClick={() => setCostTier('premium')}
+                    onClick={() => { if (!checkCalcAllowed()) return; setCostTier('premium'); }}
                     className={`min-h-[84px] p-3.5 rounded-xl border flex flex-col text-left transition-colors relative cursor-pointer ${
                       costTier === 'premium'
                         ? 'bg-violet-100 border-violet-700 shadow-xs'
@@ -4182,7 +4307,7 @@ export default function App() {
 
                   <button
                     type="button"
-                    onClick={() => setCostTier('luxury')}
+                    onClick={() => { if (!checkCalcAllowed()) return; setCostTier('luxury'); }}
                     className={`min-h-[84px] p-3.5 rounded-xl border flex flex-col text-left transition-colors relative cursor-pointer ${
                       costTier === 'luxury'
                         ? 'bg-rose-100 border-rose-700 shadow-xs'
@@ -5076,7 +5201,7 @@ export default function App() {
                   className="w-full min-h-[48px] py-3.5 bg-[#059669] hover:bg-[#047857] text-white font-extrabold rounded-xl shadow-sm transition-colors flex items-center justify-center gap-2 text-xs border-none cursor-pointer"
                 >
                   <FileDown size={16} /> 정식 엑셀 파일 다운로드 (.xlsx · 14시트)
-                  <span className="rounded-md bg-white/20 px-1.5 py-0.5 text-[10px] font-extrabold">19,000원</span>
+                  <span className="rounded-md bg-white/20 px-1.5 py-0.5 text-[10px] font-extrabold">50,000원</span>
                 </button>
                 <button
                   type="button"
@@ -5092,12 +5217,12 @@ export default function App() {
               <div className="mt-4 rounded-2xl border border-[#D8CFC0] bg-[#E8E0D2] p-5 text-left">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-sm font-black text-[#1C1917]">🧾 견적서 발급 · 상담</h4>
-                  <button type="button" onClick={() => window.print()} className="min-h-[46px] px-4 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-extrabold border-none cursor-pointer shadow-sm">
+                  <button type="button" onClick={() => { if (!checkCalcAllowed()) return; window.print(); }} className="min-h-[46px] px-4 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-extrabold border-none cursor-pointer shadow-sm">
                     🖨️ 견적서 인쇄 / PDF 저장
                   </button>
                 </div>
                 <p className="text-[11px] text-[#302B26] font-medium mt-2 leading-relaxed">
-                  인쇄 대화상자에서 대상을 'PDF로 저장'으로 고르면 A4 견적서 PDF가 만들어집니다. 아래 공급자 정보는 이 기기에만 저장됩니다.
+                  인쇄 대화상자에서 대상을 'PDF로 저장'으로 고르면 A4 견적서 PDF가 만들어집니다. 무료 체험 1회를 사용한 뒤에는 추가 맞춤 계산·조건 변경 재계산·A4 인쇄/PDF에 맞춤 계산 이용권(10,000원)이 필요합니다. 아래 공급자 정보는 이 기기에만 저장됩니다.
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-3">
                   <input type="text" value={supplierName} onChange={(e) => setSupplierName(e.target.value)} placeholder="공급자 상호 (예: 스마트블루프린트)" className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] outline-none" />
@@ -7038,9 +7163,14 @@ export default function App() {
         )}
       </AnimatePresence>
       <ExcelPaywallModal
-        open={excelModalOpen}
-        onClose={() => setExcelModalOpen(false)}
-        onApproved={(orderId) => { void handleExcelOrderApproved(orderId); }}
+        open={paywallProduct !== null}
+        productType={paywallProduct || 'excel'}
+        onClose={() => setPaywallProduct(null)}
+        onApproved={(orderId, order) => {
+          const kind = order?.productType || paywallProduct;
+          if (kind === 'calc') handleCalcOrderApproved(orderId);
+          else void handleExcelOrderApproved(orderId);
+        }}
         estimateTitle={estimateTitle}
       />
       <PageNav activeTab={activeTab} onChange={(id) => { setActiveTab(id); scrollPageToTop(); }} />

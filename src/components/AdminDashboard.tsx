@@ -82,7 +82,7 @@ type BlockedCompany = {
   noticeName: string;
 };
 
-/** 엑셀(.xlsx · 14시트) 유료 다운로드 주문 (19,000원 · 무통장 입금) */
+/** 유료 주문 — 맞춤 계산 이용권(10,000원 · calc) / 엑셀(.xlsx · 14시트) 다운로드(50,000원 · excel) */
 type ExcelOrder = {
   id: string;
   createdAt: string;
@@ -90,6 +90,8 @@ type ExcelOrder = {
   name: string;
   contact: string;
   estimateTitle: string;
+  productType?: "calc" | "excel";
+  productName?: string;
   amount: number;
   status: string;
   approvedAt: string;
@@ -310,7 +312,7 @@ export default function AdminDashboard({
   const appsRetryRef = useRef(0);
   const [appsError, setAppsError] = useState("");
   const [appsBusyId, setAppsBusyId] = useState("");
-  /** 엑셀 유료 주문(19,000원) */
+  /** 유료 주문(맞춤 계산 10,000원 · 엑셀 50,000원) */
   const [excelOrders, setExcelOrders] = useState<ExcelOrder[]>([]);
   const [excelOrdersError, setExcelOrdersError] = useState("");
   const [excelStorageError, setExcelStorageError] = useState("");
@@ -1215,7 +1217,7 @@ export default function AdminDashboard({
             <section className="mt-8">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-extrabold tracking-tight">
-                  📊 엑셀 다운로드 유료 주문 (19,000원){" "}
+                  📊 유료 주문 — 맞춤 계산 10,000원 · 엑셀 50,000원{" "}
                   <span className="text-[13px] font-bold text-[#8A8378]">
                     ({excelOrders.length}건
                     {excelOrders.filter((o) => o.status === "pending").length > 0
@@ -1233,9 +1235,10 @@ export default function AdminDashboard({
                 </button>
               </div>
               <p className="mt-1 text-[12.5px] leading-relaxed text-[#8A8378]">
-                손님이 엑셀(.xlsx · 14시트) 다운로드에서 신청한 19,000원 무통장 입금 주문입니다.
-                입금 계좌: 국민은행 666202-01-980099 (예금주 김상술) · 입금자명: 이름 뒤에 (건축엑셀).
-                입금을 확인하면 [입금 확인 · 승인]을 눌러 주세요. 승인된 주문번호로만 엑셀 다운로드가 열립니다.
+                손님이 신청한 무통장 입금 주문입니다. · 맞춤 계산 이용권 10,000원(입금자명 이름 뒤에 (건축견적)) ·
+                엑셀(.xlsx · 14시트) 다운로드 50,000원(입금자명 이름 뒤에 (건축엑셀)).
+                입금 계좌: 국민은행 666202-01-980099 (예금주 김상술). 입금을 확인하면 [입금 확인 · 승인]을 눌러 주세요.
+                승인된 엑셀(50,000원) 주문번호로만 엑셀 다운로드가 열리며, 엑셀 승인 주문은 화면 맞춤 계산도 함께 이용할 수 있습니다.
               </p>
               {excelOrdersError ? (
                 <p className="mt-2 rounded-xl bg-[#FDECEC] px-3 py-2 text-[12.5px] font-semibold text-[#B3261E]">
@@ -1251,7 +1254,7 @@ export default function AdminDashboard({
 
               {excelOrders.length === 0 ? (
                 <p className="mt-3 rounded-2xl border border-dashed border-[#D8CFC0] bg-white px-4 py-6 text-center text-sm text-[#8A8378]">
-                  아직 엑셀 유료 주문이 없습니다. 손님이 신청하면 여기에 표시됩니다.
+                  아직 유료 주문이 없습니다. 손님이 신청하면 여기에 표시됩니다.
                 </p>
               ) : (
                 <div className="mt-3 flex flex-col gap-3">
@@ -1269,6 +1272,23 @@ export default function AdminDashboard({
                             주문번호{" "}
                             <span className="font-bold tabular-nums text-[#064E3B]">{order.id}</span>{" "}
                             · {order.amount.toLocaleString("ko-KR")}원
+                            <span
+                              className={`ml-1.5 inline-block rounded border px-1.5 py-0.5 text-[10.5px] font-extrabold ${
+                                order.productType === "calc"
+                                  ? "border-[#2563EB]/30 bg-[#E0EAFF] text-[#1D4ED8]"
+                                  : "border-[#059669]/40 bg-[#D1FAE5] text-[#064E3B]"
+                              }`}
+                            >
+                              {order.productType === "calc"
+                                ? "맞춤 계산 이용권"
+                                : `엑셀 다운로드${order.productType ? "" : " (구 19,000원 주문)"}`}
+                            </span>
+                          </p>
+                          <p className="mt-0.5 text-[12px] font-semibold text-[#3F3A33]">
+                            {order.productName ||
+                              (order.productType === "calc"
+                                ? "내 건물 맞춤 계산 이용권 (추가 맞춤 계산·조건 변경 재계산 · A4 인쇄/PDF)"
+                                : "42개 공정 맞춤 건축견적 엑셀 (.xlsx · 14시트)")}
                           </p>
                         </div>
                         <div className="text-right">

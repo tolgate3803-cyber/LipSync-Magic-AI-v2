@@ -1,25 +1,29 @@
 /**
- * 건축견적 엑셀(.xlsx · 14시트) 유료 다운로드 주문 관리 (19,000원 · 무통장 입금)
+ * 건축견적 유료 주문 관리 (무통장 입금) — 두 가지 상품
  *
- * - 화면의 42개 공정 견적 계산·총 공사비 확인·A4 인쇄/PDF 저장·나라장터 입찰공고 조회는 무료입니다.
- *   유료로 잠그는 것은 서버가 만드는 14시트 엑셀(.xlsx) 원본 다운로드 하나뿐입니다.
- * - 손님은 [엑셀 다운로드]에서 신청자 이름·연락처(또는 이메일)를 남기고 주문번호를 받습니다.
- *   (POST /api/excel-orders — 공개)
- * - 입금 계좌는 국민은행 666202-01-980099 (예금주 김상술)이고,
- *   입금자명은 신청자 이름 뒤에 "(건축엑셀)"을 붙입니다. 예: 김영란(건축엑셀)
- * - 사장님이 #admin 에서 입금을 확인해 [입금 확인 · 승인]을 누르면,
- *   그 주문번호(orderId)로만 POST /api/download-excel 이 엑셀 파일을 만들어 줍니다.
- *   (승인 전·없는 주문번호는 402/403으로 막힙니다.)
- * - 주문 상태 조회: GET /api/excel-orders/:id — 상태·금액만 돌려주고 이름·연락처는 돌려주지 않습니다.
+ * 1) productType: 'calc'  → 내 건물 맞춤 계산 이용권 · 10,000원 · 입금자명 "이름(건축견적)"
+ *    - 첫 화면 기본 샘플 견적표, 무료 체험 1회 맞춤 계산(AI 자연어/평수·층수),
+ *      나라장터 입찰공고 조회는 무료입니다.
+ *    - 무료 1회를 사용한 뒤 추가 맞춤 계산·조건 변경 재계산·A4 인쇄/PDF 저장에 이 이용권이 필요합니다.
+ * 2) productType: 'excel' → 42개 공정 맞춤 건축견적 엑셀(.xlsx · 14시트) · 50,000원 · 입금자명 "이름(건축엑셀)"
+ *    - POST /api/download-excel 은 반드시 이 'excel'(50,000원) 승인 주문만 내려줍니다.
+ *    - 'excel' 승인 주문이 있으면 화면 맞춤 계산(calc 이용권 기능)도 함께 이용할 수 있습니다.
+ *
+ * - 손님은 모달에서 신청자 이름·연락처(또는 이메일)를 남기고 주문번호를 받습니다.
+ *   (POST /api/excel-orders 또는 공용 POST /api/orders — 공개)
+ * - 금액은 클라이언트가 보낸 값을 쓰지 않고 서버가 productType 에 따라 10,000 / 50,000원으로 고정합니다.
+ * - 입금 계좌는 국민은행 666202-01-980099 (예금주 김상술)입니다.
+ * - 사장님이 #admin 에서 입금을 확인해 [입금 확인 · 승인]을 누르면 그 주문번호로 이용할 수 있습니다.
+ * - 주문 상태 조회: GET /api/excel-orders/:id (또는 /api/orders/:id) — 상태·금액·상품만 돌려주고
+ *   이름·연락처는 돌려주지 않습니다.
  * - 사장님 전용 관리: GET /api/admin/excel-orders,
  *   POST /api/admin/excel-orders/:id/approve, POST /api/admin/excel-orders/:id/reject
  *   (모두 기존 requireAdmin 쿠키 인증 사용)
  * - 저장은 bidding-applications.ts와 같은 방식으로 Firebase Firestore 문서
  *   (configs/jip1_excel_orders_v1)에 바로 저장하고, 같은 내용을 로컬
- *   data/excel-orders.json 에도 백업합니다. (Render 무료 플랜은 재시작 때 파일이 사라지므로
- *   Firestore가 영구 저장소이고 로컬 파일은 보조입니다.)
+ *   data/excel-orders.json 에도 백업합니다.
  * - 저장하는 개인정보는 신청자가 적은 이름·연락처(또는 이메일)·견적서 제목뿐입니다.
- *   접속 IP나 브라우저 정보는 저장하지 않습니다.
+ *   접속 IP나 브라우저 정보는 저장하지 않습니다(무료 체험 1회 확인용 쿠키 제외).
  */
 import crypto from "crypto";
 import fs from "fs";
@@ -32,12 +36,46 @@ const DEFAULT_DATABASE_ID = "ai-studio-43592f94-3fb9-49c8-9989-3d96e7fb1737";
 const DEFAULT_WEB_API_KEY = "AIzaSyA5_NFlb1fgePmDS27ZKir0Hz1IXm6W1KI";
 const DOC_ID = "jip1_excel_orders_v1";
 
-export const EXCEL_PRICE = 19000;
-export const EXCEL_PRODUCT_NAME = "42개 공정 맞춤 건축견적 엑셀 (.xlsx · 14시트)";
+export type ExcelProductType = "calc" | "excel";
+
+export const EXCEL_PRODUCTS: Record<ExcelProductType, {
+  type: ExcelProductType;
+  amount: number;
+  name: string;
+  shortName: string;
+  depositorSuffix: string;
+  depositorExample: string;
+}> = {
+  calc: {
+    type: "calc",
+    amount: 10000,
+    name: "내 건물 맞춤 계산 이용권 (추가 맞춤 계산·조건 변경 재계산 · A4 인쇄/PDF)",
+    shortName: "맞춤 계산 이용권",
+    depositorSuffix: "(건축견적)",
+    depositorExample: "김영란(건축견적)",
+  },
+  excel: {
+    type: "excel",
+    amount: 50000,
+    name: "42개 공정 맞춤 건축견적 엑셀 (.xlsx · 14시트)",
+    shortName: "엑셀 다운로드",
+    depositorSuffix: "(건축엑셀)",
+    depositorExample: "김영란(건축엑셀)",
+  },
+};
+
+export const EXCEL_PRICE = EXCEL_PRODUCTS.excel.amount; // 50,000원
+export const CALC_PRICE = EXCEL_PRODUCTS.calc.amount;   // 10,000원
+export const EXCEL_PRODUCT_NAME = EXCEL_PRODUCTS.excel.name;
+export const CALC_PRODUCT_NAME = EXCEL_PRODUCTS.calc.name;
 export const EXCEL_BANK_NAME = "국민은행";
 export const EXCEL_BANK_ACCOUNT = "666202-01-980099";
 export const EXCEL_ACCOUNT_HOLDER = "김상술";
-export const EXCEL_DEPOSITOR_SUFFIX = "(건축엑셀)";
+export const EXCEL_DEPOSITOR_SUFFIX = EXCEL_PRODUCTS.excel.depositorSuffix;
+export const CALC_DEPOSITOR_SUFFIX = EXCEL_PRODUCTS.calc.depositorSuffix;
+
+export const normalizeProductType = (value: unknown): ExcelProductType => (value === "calc" ? "calc" : "excel");
+export const productInfoOf = (type: ExcelProductType) => EXCEL_PRODUCTS[type];
 
 export const EXCEL_ORDER_STATUSES = ["pending", "approved", "rejected"] as const;
 export type ExcelOrderStatus = (typeof EXCEL_ORDER_STATUSES)[number];
@@ -52,7 +90,11 @@ export type ExcelOrder = {
   contact: string;
   /** 신청 시점의 견적서 제목(참고용) */
   estimateTitle: string;
-  /** 결제 금액(원) — 항상 19,000원 */
+  /** 상품 종류: calc(맞춤 계산 이용권 10,000원) | excel(엑셀 다운로드 50,000원) */
+  productType: ExcelProductType;
+  /** 상품명 */
+  productName: string;
+  /** 결제 금액(원) — 서버가 상품에 따라 고정 (calc 10,000 / excel 50,000) */
   amount: number;
   status: ExcelOrderStatus;
   approvedAt: string;
@@ -76,6 +118,9 @@ export type ExcelDownloadGate = {
   error?: string;
   order?: ExcelOrder;
 };
+
+export const FREE_CALC_COOKIE = "jip1_free_calc_v1";
+const FREE_CALC_COOKIE_MAX_AGE = 60 * 60 * 24 * 365; // 1년
 
 const LIMIT = 1000;
 
@@ -136,8 +181,19 @@ export function registerExcelOrders(
   options: { requireAdmin: RequestHandler; event?: (name: string) => void },
 ): {
   ready: Promise<void>;
-  verifyApprovedOrder: (orderId: unknown, ip?: string) => Promise<ExcelDownloadGate>;
+  verifyApprovedOrder: (
+    orderId: unknown,
+    ip?: string,
+    options?: { productType?: "excel" | "calc" | "any" },
+  ) => Promise<ExcelDownloadGate>;
   markDownloaded: (orderId: string) => Promise<void>;
+  checkCalcAccess: (
+    req: Request,
+    res: Response,
+    rawOrderId?: unknown,
+  ) => Promise<{ ok: boolean; httpStatus?: number; code?: string; error?: string; order?: ExcelOrder; via?: "order" | "free_trial" }>;
+  grantFreeCalcCookie: (res: Response) => void;
+  hasFreeCalcCookie: (req: Request) => boolean;
 } {
   const c = cfg();
   const dataFile =
@@ -160,26 +216,33 @@ export function registerExcelOrders(
     }
   };
 
-  const normalizeItem = (row: any): ExcelOrder => ({
-    id: normalizeId(row?.id),
-    createdAt: typeof row?.createdAt === "string" ? row.createdAt : new Date().toISOString(),
-    updatedAt: typeof row?.updatedAt === "string" ? row.updatedAt : "",
-    name: clean(row?.name, 40),
-    contact: clean(row?.contact, 80),
-    estimateTitle: clean(row?.estimateTitle, 120),
-    amount: EXCEL_PRICE,
-    status: (EXCEL_ORDER_STATUSES as readonly string[]).includes(row?.status)
-      ? (row.status as ExcelOrderStatus)
-      : "pending",
-    approvedAt: typeof row?.approvedAt === "string" ? row.approvedAt : "",
-    rejectedAt: typeof row?.rejectedAt === "string" ? row.rejectedAt : "",
-    rejectReason: typeof row?.rejectReason === "string" ? row.rejectReason : "",
-    downloadCount:
-      Number.isFinite(Number(row?.downloadCount)) && Number(row.downloadCount) > 0
-        ? Math.round(Number(row.downloadCount))
-        : 0,
-    lastDownloadedAt: typeof row?.lastDownloadedAt === "string" ? row.lastDownloadedAt : "",
-  });
+  const normalizeItem = (row: any): ExcelOrder => {
+    // 예전(19,000원 단일 상품) 주문은 엑셀(excel) 주문으로 본다. 금액은 서버 상품가로 고정한다.
+    const productType = normalizeProductType(row?.productType);
+    const product = EXCEL_PRODUCTS[productType];
+    return {
+      id: normalizeId(row?.id),
+      createdAt: typeof row?.createdAt === "string" ? row.createdAt : new Date().toISOString(),
+      updatedAt: typeof row?.updatedAt === "string" ? row.updatedAt : "",
+      name: clean(row?.name, 40),
+      contact: clean(row?.contact, 80),
+      estimateTitle: clean(row?.estimateTitle, 120),
+      productType,
+      productName: product.name,
+      amount: product.amount,
+      status: (EXCEL_ORDER_STATUSES as readonly string[]).includes(row?.status)
+        ? (row.status as ExcelOrderStatus)
+        : "pending",
+      approvedAt: typeof row?.approvedAt === "string" ? row.approvedAt : "",
+      rejectedAt: typeof row?.rejectedAt === "string" ? row.rejectedAt : "",
+      rejectReason: typeof row?.rejectReason === "string" ? row.rejectReason : "",
+      downloadCount:
+        Number.isFinite(Number(row?.downloadCount)) && Number(row.downloadCount) > 0
+          ? Math.round(Number(row.downloadCount))
+          : 0,
+      lastDownloadedAt: typeof row?.lastDownloadedAt === "string" ? row.lastDownloadedAt : "",
+    };
+  };
 
   const readLocal = (): ExcelOrder[] => {
     try {
@@ -352,15 +415,16 @@ export function registerExcelOrders(
     id: row.id,
     status: row.status,
     amount: row.amount,
-    productName: EXCEL_PRODUCT_NAME,
+    productType: row.productType,
+    productName: row.productName || EXCEL_PRODUCTS[row.productType]?.name || EXCEL_PRODUCT_NAME,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     approvedAt: row.approvedAt,
     rejectedAt: row.rejectedAt,
   });
 
-  // ── 주문 신청 (공개) ────────────────────────────────────────
-  app.post("/api/excel-orders", async (req: Request, res: Response) => {
+  // ── 주문 신청 (공개) — /api/excel-orders 와 공용 /api/orders 둘 다 같은 처리 ──
+  const createOrderHandler = async (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
     if (tooMany(createRecent, ipOf(req), 8, 60 * 60 * 1000)) {
       res.status(429).json({
@@ -388,6 +452,10 @@ export function registerExcelOrders(
       });
       return;
     }
+    // 금액은 클라이언트가 보낸 amount 를 절대 쓰지 않고 서버가 상품별로 고정한다.
+    // productType: 'calc' → 10,000원 / 'excel'(또는 미지정) → 50,000원
+    const productType = normalizeProductType(body.productType);
+    const product = EXCEL_PRODUCTS[productType];
     const now = new Date().toISOString();
     const existing = new Set(items.map((it) => it.id));
     const row: ExcelOrder = {
@@ -397,7 +465,9 @@ export function registerExcelOrders(
       name,
       contact,
       estimateTitle,
-      amount: EXCEL_PRICE,
+      productType,
+      productName: product.name,
+      amount: product.amount,
       status: "pending",
       approvedAt: "",
       rejectedAt: "",
@@ -407,13 +477,15 @@ export function registerExcelOrders(
     };
     items.push(row);
     if (items.length > LIMIT) items = items.slice(-LIMIT);
-    options.event?.("excel_order_create");
+    options.event?.(productType === "calc" ? "calc_order_create" : "excel_order_create");
     await persist();
     res.json({ ok: true, order: { ...publicOrder(row), name: row.name } });
-  });
+  };
+  app.post("/api/excel-orders", createOrderHandler);
+  app.post("/api/orders", createOrderHandler);
 
   // ── 주문 상태 조회 (공개) — 이름·연락처는 돌려주지 않는다 ──────
-  app.get("/api/excel-orders/:id", async (req: Request, res: Response) => {
+  const lookupOrderHandler = async (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
     if (tooMany(lookupRecent, ipOf(req), 120, 10 * 60 * 1000)) {
       res.status(429).json({
@@ -440,7 +512,9 @@ export function registerExcelOrders(
       return;
     }
     res.json({ ok: true, order: publicOrder(row) });
-  });
+  };
+  app.get("/api/excel-orders/:id", lookupOrderHandler);
+  app.get("/api/orders/:id", lookupOrderHandler);
 
   // ── 사장님 전용 주문 관리 ────────────────────────────────────
   app.get("/api/admin/excel-orders", options.requireAdmin, async (_req: Request, res: Response) => {
@@ -450,11 +524,15 @@ export function registerExcelOrders(
       ok: true,
       price: EXCEL_PRICE,
       productName: EXCEL_PRODUCT_NAME,
+      calcPrice: CALC_PRICE,
+      calcProductName: CALC_PRODUCT_NAME,
+      products: EXCEL_PRODUCTS,
       bank: {
         name: EXCEL_BANK_NAME,
         account: EXCEL_BANK_ACCOUNT,
         holder: EXCEL_ACCOUNT_HOLDER,
         depositorSuffix: EXCEL_DEPOSITOR_SUFFIX,
+        calcDepositorSuffix: CALC_DEPOSITOR_SUFFIX,
       },
       statuses: EXCEL_ORDER_STATUSES,
       items: [...items].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)),
@@ -513,8 +591,28 @@ export function registerExcelOrders(
     },
   );
 
-  // ── 엑셀 다운로드 잠금 확인 (server.ts의 /api/download-excel 에서 호출) ──
-  const verifyApprovedOrder = async (orderId: unknown, ip?: string): Promise<ExcelDownloadGate> => {
+  // ── 무료 체험(맞춤 계산 1회) 확인용 쿠키 ──────────────────────
+  const hasFreeCalcCookie = (req: Request): boolean => {
+    const raw = String(req.headers.cookie || "");
+    return new RegExp(`(?:^|;\\s*)${FREE_CALC_COOKIE}=1(?:;|$)`).test(raw);
+  };
+  const grantFreeCalcCookie = (res: Response): void => {
+    const cookie = `${FREE_CALC_COOKIE}=1; Path=/; Max-Age=${FREE_CALC_COOKIE_MAX_AGE}; SameSite=Lax; HttpOnly`;
+    const prev = res.getHeader("Set-Cookie");
+    if (Array.isArray(prev)) res.setHeader("Set-Cookie", [...prev, cookie]);
+    else if (typeof prev === "string" && prev) res.setHeader("Set-Cookie", [prev, cookie]);
+    else res.setHeader("Set-Cookie", cookie);
+  };
+
+  // ── 주문 승인 확인 ──────────────────────────────────────────
+  // requiredProductType: "excel" 이면 'excel'(50,000원) 승인 주문만 허용,
+  // "calc" 이면 'calc'(10,000원) 또는 'excel'(50,000원) 승인 주문 모두 허용.
+  const verifyApprovedOrder = async (
+    orderId: unknown,
+    ip?: string,
+    options: { productType?: "excel" | "calc" | "any" } = {},
+  ): Promise<ExcelDownloadGate> => {
+    const required = options.productType ?? "excel";
     await ensureLoaded();
     if (c.enabled && !loaded) {
       return {
@@ -530,7 +628,10 @@ export function registerExcelOrders(
         ok: false,
         httpStatus: 402,
         code: "payment_required",
-        error: `엑셀 파일(.xlsx · 14시트)은 ${EXCEL_PRICE.toLocaleString("ko-KR")}원 유료 상품입니다. [엑셀 다운로드]에서 주문·입금 후 입금 확인(승인)을 받아야 내려받을 수 있습니다.`,
+        error:
+          required === "excel"
+            ? `엑셀 파일(.xlsx · 14시트)은 ${EXCEL_PRODUCTS.excel.amount.toLocaleString("ko-KR")}원 엑셀 다운로드 상품입니다. [엑셀 다운로드]에서 주문·입금 후 입금 확인(승인)을 받아야 내려받을 수 있습니다.`
+            : `맞춤 계산 이용권은 ${EXCEL_PRODUCTS.calc.amount.toLocaleString("ko-KR")}원입니다. [맞춤 계산 이용권]에서 주문·입금 후 입금 확인(승인)을 받아야 계속 이용할 수 있습니다.`,
       };
     }
     const key = ip || "unknown";
@@ -552,7 +653,7 @@ export function registerExcelOrders(
         ok: false,
         httpStatus: 403,
         code: "order_not_found",
-        error: "주문번호를 찾을 수 없습니다. 주문번호를 확인하거나 [엑셀 다운로드]에서 새로 신청해 주세요.",
+        error: "주문번호를 찾을 수 없습니다. 주문번호를 확인하거나 새로 신청해 주세요.",
       };
     }
     if (row.status === "pending") {
@@ -560,8 +661,7 @@ export function registerExcelOrders(
         ok: false,
         httpStatus: 402,
         code: "payment_pending",
-        error:
-          "아직 입금 확인 전입니다. 19,000원 입금 후 관리자 확인(승인)까지 잠시 걸릴 수 있습니다. [상태 조회]를 눌러 확인해 주세요.",
+        error: `아직 입금 확인 전입니다. ${row.amount.toLocaleString("ko-KR")}원 입금 후 관리자 확인(승인)까지 잠시 걸릴 수 있습니다. [상태 조회]를 눌러 확인해 주세요.`,
       };
     }
     if (row.status === "rejected") {
@@ -569,11 +669,89 @@ export function registerExcelOrders(
         ok: false,
         httpStatus: 403,
         code: "order_rejected",
-        error: "취소된 주문입니다. [엑셀 다운로드]에서 새로 신청해 주세요.",
+        error: "취소된 주문입니다. 새로 신청해 주세요.",
+      };
+    }
+    // 상품 종류 확인 — 엑셀 다운로드는 반드시 50,000원 'excel' 승인 주문만.
+    if (required === "excel" && row.productType !== "excel") {
+      return {
+        ok: false,
+        httpStatus: 402,
+        code: "excel_order_required",
+        error: `엑셀 파일(.xlsx · 14시트)은 ${EXCEL_PRODUCTS.excel.amount.toLocaleString("ko-KR")}원 엑셀 다운로드 주문이 승인되어야 내려받을 수 있습니다. 지금 주문(${row.id})은 ${EXCEL_PRODUCTS.calc.amount.toLocaleString("ko-KR")}원 맞춤 계산 이용권 주문입니다.`,
       };
     }
     return { ok: true, order: row };
   };
+
+  // ── 맞춤 계산 이용 권한 확인 (server.ts의 /api/generate-quote 등에서 호출) ──
+  // 1) 승인된 calc(10,000원) 또는 excel(50,000원) 주문번호가 있으면 통과
+  // 2) 없으면 이 기기의 무료 체험 1회를 소진하며 통과 (쿠키 발급)
+  // 3) 이미 무료 체험을 쓴 기기는 402 payment_required
+  const checkCalcAccess = async (
+    req: Request,
+    res: Response,
+    rawOrderId?: unknown,
+  ): Promise<{ ok: boolean; httpStatus?: number; code?: string; error?: string; order?: ExcelOrder; via?: "order" | "free_trial" }> => {
+    const orderId = normalizeId(rawOrderId);
+    if (orderId) {
+      const gate = await verifyApprovedOrder(orderId, ipOf(req), { productType: "calc" });
+      if (gate.ok && gate.order) return { ok: true, order: gate.order, via: "order" };
+      return { ok: false, httpStatus: gate.httpStatus || 402, code: gate.code, error: gate.error };
+    }
+    await ensureLoaded();
+    if (c.enabled && !loaded) {
+      return {
+        ok: false,
+        httpStatus: 503,
+        code: "storage_unavailable",
+        error: "지금 주문 확인 저장소 연결이 잠시 불안정합니다. 1분 뒤에 다시 시도해 주세요.",
+      };
+    }
+    if (hasFreeCalcCookie(req)) {
+      return {
+        ok: false,
+        httpStatus: 402,
+        code: "payment_required",
+        error: `무료 맞춤 계산 1회를 이미 사용하셨습니다. 내 건물 맞춤 계산 이용권(${CALC_PRICE.toLocaleString("ko-KR")}원 · 입금자명 이름(건축견적))을 입금 확인받으면 추가 맞춤 계산·조건 변경 재계산·A4 인쇄/PDF 저장을 계속 이용할 수 있습니다.`,
+      };
+    }
+    grantFreeCalcCookie(res);
+    return { ok: true, via: "free_trial" };
+  };
+
+  // ── 맞춤 계산 이용권/무료 체험 상태 API (공개) ──────────────────
+  // body: { orderId? , consumeFreeTrial?: true }
+  app.post("/api/calc-access", async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    const body = req.body || {};
+    const orderId = body.orderId;
+    if (orderId) {
+      const gate = await checkCalcAccess(req, res, orderId);
+      if (!gate.ok) {
+        res.status(gate.httpStatus || 402).json({ ok: false, access: false, code: gate.code, error: gate.error });
+        return;
+      }
+      res.json({
+        ok: true,
+        access: true,
+        via: "order",
+        productType: gate.order?.productType,
+        order: gate.order ? publicOrder(gate.order) : undefined,
+      });
+      return;
+    }
+    if (body.consumeFreeTrial === true) {
+      const gate = await checkCalcAccess(req, res, undefined);
+      if (!gate.ok) {
+        res.status(gate.httpStatus || 402).json({ ok: false, access: false, code: gate.code, error: gate.error });
+        return;
+      }
+      res.json({ ok: true, access: true, via: "free_trial", freeTrialUsed: true });
+      return;
+    }
+    res.json({ ok: true, access: false, freeTrialAvailable: !hasFreeCalcCookie(req) });
+  });
 
   const markDownloaded = async (orderId: string): Promise<void> => {
     const row = items.find((it) => it.id === normalizeId(orderId));
@@ -585,5 +763,5 @@ export function registerExcelOrders(
     await persist();
   };
 
-  return { ready, verifyApprovedOrder, markDownloaded };
+  return { ready, verifyApprovedOrder, markDownloaded, checkCalcAccess, grantFreeCalcCookie, hasFreeCalcCookie };
 }

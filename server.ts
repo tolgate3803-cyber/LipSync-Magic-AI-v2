@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import XLSX from "xlsx-js-style";
+import { evaluateWorkbookFormulas } from "./excel-formula";
 import { createAdminAnalytics } from "./server-analytics";
 import { registerBiddingApplications } from "./bidding-applications";
 import { registerExcelOrders } from "./excel-orders";
@@ -27,6 +28,12 @@ const staticCacheHeaders = (res: express.Response, filePath: string) => {
 
 // Serve public directory statically at the root (guarantees manifest.json and sw.js are served immediately)
 app.use(express.static(path.join(process.cwd(), "public"), { setHeaders: staticCacheHeaders }));
+
+// 배포 상태 확인용 헬스체크 (Render 자동 배포 후 200 확인)
+app.get("/api/health", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ ok: true, site: "jip1", time: new Date().toISOString() });
+});
 
 // Dedicated route for Google Play Store Privacy Policy
 app.get(["/privacy", "/privacy.html", "/privacy-policy"], (req, res) => {
@@ -80,7 +87,7 @@ const biddingApps = registerBiddingApplications(app, {
   event: analytics.event,
 });
 
-// 건축견적 엑셀(.xlsx · 14시트) 유료 다운로드 주문(19,000원 · 무통장 입금) 접수와 사장님 전용 관리.
+// 건축견적 유료 주문(맞춤 계산 이용권 10,000원 · 엑셀 다운로드 50,000원 · 무통장 입금) 접수와 사장님 전용 관리.
 // 승인된 주문번호(orderId)가 있을 때만 아래 /api/download-excel 이 엑셀을 만들어 줍니다.
 const excelOrders = registerExcelOrders(app, {
   requireAdmin: analytics.requireAdmin,
@@ -665,6 +672,12 @@ Return ONLY a JSON object matching this schema:
 app.post("/api/generate-quote", async (req, res) => {
   analytics.event("quote_calc");
   try {
+    // 맞춤 계산 권한: 승인된 calc(10,000원)·excel(50,000원) 주문 또는 무료 체험 1회
+    const calcGate = await excelOrders.checkCalcAccess(req, res, req.body?.orderId);
+    if (!calcGate.ok) {
+      res.status(calcGate.httpStatus || 402).json({ ok: false, code: calcGate.code || "payment_required", error: calcGate.error });
+      return;
+    }
     const { base64Image, floorPlan, elevation, schematic, width = 18, length = 22, height = 12 } = req.body;
 
     if (hasGeminiApiKey() && base64Image) {
@@ -773,6 +786,12 @@ Return ONLY a JSON array matching:
 app.post("/api/generate-text-quote", async (req, res) => {
   analytics.event("quote_calc");
   try {
+    // 맞춤 계산 권한: 승인된 calc(10,000원)·excel(50,000원) 주문 또는 무료 체험 1회
+    const calcGate = await excelOrders.checkCalcAccess(req, res, req.body?.orderId);
+    if (!calcGate.ok) {
+      res.status(calcGate.httpStatus || 402).json({ ok: false, code: calcGate.code || "payment_required", error: calcGate.error });
+      return;
+    }
     const { prompt } = req.body;
     if (!prompt) {
       return res.status(400).json({ error: "설계 및 견적 설명 텍스트가 필요합니다." });
@@ -1369,10 +1388,11 @@ app.post("/api/youtube/creator-optimize", async (req, res) => {
 });
 
 // Server-side direct excel generation & streaming download endpoint
-// ※ 14시트 엑셀(.xlsx) 원본은 19,000원 유료 상품입니다.
-//   화면의 견적 계산·A4 인쇄/PDF·입찰공고 조회는 무료이고, 이 엔드포인트만
-//   사장님이 입금 확인(승인)한 주문번호(orderId)가 있을 때 열립니다.
-//   승인 전·없는 주문번호는 402/403으로 거절합니다.
+// ※ 14시트 엑셀(.xlsx) 원본은 50,000원 유료 상품(productType: 'excel')입니다.
+//   - 첫 화면 기본 샘플 견적표·무료 체험 1회 맞춤 계산·나라장터 입찰공고 조회는 무료
+//   - 무료 1회 소진 후 추가 맞춤 계산·조건 변경 재계산·A4 인쇄/PDF는 10,000원 맞춤 계산 이용권
+//   - 이 엔드포인트는 반드시 50,000원 'excel' 승인 주문번호(orderId)가 있어야 엑셀을 만듭니다.
+//     (10,000원 'calc' 승인 주문으로는 엑셀 다운로드 불가 → 402)
 app.post("/api/download-excel", async (req, res) => {
   try {
     let payload = req.body || {};
@@ -1388,7 +1408,7 @@ app.post("/api/download-excel", async (req, res) => {
 
     // 유료 잠금 확인 — 승인된 주문번호가 있어야 엑셀을 만든다.
     const forwardedIp = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() || req.ip || "unknown";
-    const gate = await excelOrders.verifyApprovedOrder(req.body?.orderId ?? payload?.orderId, forwardedIp);
+    const gate = await excelOrders.verifyApprovedOrder(req.body?.orderId ?? payload?.orderId, forwardedIp, { productType: "excel" });
     if (!gate.ok || !gate.order) {
       res.status(gate.httpStatus || 402).json({ ok: false, code: gate.code || "payment_required", error: gate.error });
       return;
@@ -1520,6 +1540,92 @@ app.post("/api/download-excel", async (req, res) => {
     // Determine total rows for references
     const softCostTotalRow = 5 + (Array.isArray(softCostItems) && softCostItems.length > 0 ? softCostItems.length : 5);
 
+    // ── 화면 견적서와 1원 단위까지 같은 숫자로 맞추기 위한 서버 계산 ──────────
+    // 화면(견적 요약 카드 · A4 인쇄 견적서)은 프론트의 estimateItems / softCostItems 로
+    // 합계를 낸다. 엑셀도 같은 목록·같은 단가·같은 반올림 규칙으로 계산해야 서로 어긋나지 않는다.
+    const num = (v: any, fallback = 0): number => {
+      if (typeof v === "number" && Number.isFinite(v)) return v;
+      const n = parseFloat(v);
+      return Number.isFinite(n) ? n : fallback;
+    };
+    const laborKeywords = ["인부", "목공", "철근공", "작업", "인원", "품", "노무비", "공수", "공", "기능공", "인력", "타설", "시공", "마감", "방수공", "배관공"];
+    const machineKeywords = ["덤프", "굴착", "장비", "포크레인", "크레인", "트럭", "중장비", "믹서", "펌프카", "항타기"];
+    const unitBreakdownOf = (item: any) => {
+      const totalUnit = num(item?.price, 0);
+      const laborUnit = typeof item?.laborCost === "number"
+        ? item.laborCost
+        : (laborKeywords.some((k) => String(item?.name || "").includes(k) || String(item?.spec || "").includes(k)) ? totalUnit : 0);
+      const machineryUnit = typeof item?.equipmentCost === "number"
+        ? item.equipmentCost
+        : (machineKeywords.some((k) => String(item?.name || "").includes(k)) ? Math.max(0, totalUnit - (typeof item?.laborCost === "number" ? item.laborCost : 0)) : 0);
+      const materialUnit = Math.max(0, totalUnit - laborUnit - machineryUnit);
+      return { totalUnit, materialUnit, laborUnit, machineryUnit };
+    };
+    const estimateList: any[] = hasCustomItems ? estimateItems.filter((it: any) => it && typeof it === "object") : [];
+    const categoryDefs: { no: number; name: string; shortName: string; note: string; days: number; match: RegExp; from?: number; to?: number }[] = [
+      { no: 1, name: "1.토목공사", shortName: "토목공사", note: "토목공사도면 기반 터파기 및 사토", days: 18, match: /토목/ },
+      { no: 2, name: "2.기초공사", shortName: "기초공사", note: "지하층 및 지상층 구조 골조 공사", days: 18, match: /기초/ },
+      { no: 3, name: "3.방수공사", shortName: "방수공사", note: "각층 실내 방수 및 최상층 옥상 우레탄 방수", days: 0, match: /방수|지붕/ },
+      { no: 4, name: "4.칸막이공사", shortName: "칸막이공사", note: "철근 콘크리트 및 가설 칸막이 벽체", days: 0, match: /칸막이|벽체|조적/ },
+      { no: 5, name: "5.창호공사", shortName: "창호공사", note: "시스템 이중창 및 방화문 설치", days: 25, match: /창호|외벽/ },
+      { no: 6, name: "6.기계및배관공사", shortName: "기계및배관공사", note: "공조실, 기계실, 냉각탑 및 위생배관", days: 35, match: /기계|배관|설비|공조/ },
+      { no: 7, name: "7.전기및소방공사", shortName: "전기및소방공사", note: "전등·전열·동력 케이블 배선 및 난연 전선관", days: 0, match: /전기|소방/ },
+      { no: 8, name: "8.인테리어공사", shortName: "인테리어공사", note: "각 호실 내부 인테리어 및 바닥/조명 마감", days: 35, match: /인테리어|마감|바닥|도장|조명/ }
+    ];
+    type VbaGroup = { no: number; name: string; shortName: string; note: string; days: number; match: RegExp; items: any[]; from: number; to: number; count: number };
+    const buildVbaGroups = (items: any[]): VbaGroup[] => {
+      const groups: VbaGroup[] = categoryDefs.map((d) => ({ ...d, items: [], from: 0, to: 0, count: 0 }));
+      items.forEach((it) => {
+        const cat = String(it?.category || "");
+        let idx = groups.findIndex((g) => g.match.test(cat));
+        if (idx < 0) idx = groups.length - 1;
+        groups[idx].items.push(it);
+      });
+      let cursor = 5;
+      groups.forEach((g) => {
+        g.from = cursor;
+        g.to = cursor + g.items.length - 1;
+        g.count = g.items.length;
+        cursor += g.items.length;
+      });
+      return groups;
+    };
+    const legacyRanges = [
+      [5, 9], [10, 20], [21, 25], [26, 28], [29, 34], [35, 40], [41, 45], [46, 48]
+    ];
+    const legacyVbaGroups: VbaGroup[] = categoryDefs.map((d, idx) => ({
+      ...d,
+      items: [],
+      from: legacyRanges[idx][0],
+      to: legacyRanges[idx][1],
+      count: legacyRanges[idx][1] - legacyRanges[idx][0] + 1
+    }));
+    const vbaGroups: VbaGroup[] = hasCustomItems ? buildVbaGroups(estimateList) : legacyVbaGroups;
+    const vbaLastItemRow = hasCustomItems ? 4 + estimateList.length : 48;
+    const vbaTotalsStartRow = vbaLastItemRow + 2;
+    const vbaDirectRow = vbaTotalsStartRow;      // 직접공사비 소계
+    const vbaLaborRow = vbaTotalsStartRow + 1;   // 직접노무비 합계
+    const vbaToolRow = vbaTotalsStartRow + 2;    // 공구손료 (3.0%)
+    const vbaFourRow = vbaTotalsStartRow + 3;    // 4대보험료 (8.5%)
+    const vbaMgmtRow = vbaTotalsStartRow + 4;    // 일반관리비 (참고)
+    const vbaProfitRow = vbaTotalsStartRow + 5;  // 이윤 (참고)
+    const vbaVatRow = vbaTotalsStartRow + 6;     // 부가가치세
+    const vbaTotalRow = vbaTotalsStartRow + 7;   // 총 순수 공사비 예정금액
+
+    // 화면 견적서(요약 카드·인쇄본)와 똑같은 합계 계산
+    const screenDirect = estimateList.reduce((sum, it) => sum + num(it.quantity, 0) * num(it.price, 0), 0);
+    const screenLabor = estimateList.reduce((sum, it) => sum + num(it.quantity, 0) * unitBreakdownOf(it).laborUnit, 0);
+    const screenToolLoss = Math.round(screenLabor * 0.03);
+    const screenFourInsurance = Math.round(screenLabor * 0.085);
+    const screenVat = includeVAT ? Math.round((screenDirect + screenToolLoss + screenFourInsurance) * 0.1) : 0;
+    const screenGrandTotal = screenDirect + screenToolLoss + screenFourInsurance + screenVat;
+    const defaultSoftCostPrices = [320000000, 180000000, 95000000, 210000000, 245000000];
+    const softCostListForTotal: any[] = Array.isArray(softCostItems) && softCostItems.length > 0
+      ? softCostItems
+      : defaultSoftCostPrices.map((price) => ({ quantity: 1, price }));
+    const screenSoftTotal = softCostListForTotal.reduce((sum: number, it: any) => sum + num(it?.quantity, 1) * num(it?.price, 0), 0);
+    const screenCombinedTotal = screenGrandTotal + screenSoftTotal;
+
     // ==========================================
     // SHEET 1: 종합대시보드
     // ==========================================
@@ -1585,25 +1691,33 @@ app.post("/api/download-excel", async (req, res) => {
     const scopeDays = (keys: string[], days: number) => (selectedScope === "all" || keys.includes(selectedScope) ? days : 0);
 
     // 공정 8분류 — '건축공사비자동계산' 시트의 실제 행 구간과 1:1로 맞춘다.
-    const categoryRows: { no: number; name: string; from: number; to: number; note: string; days: number }[] = [
-      { no: 1, name: "1.토목공사", from: 5, to: 9, note: "토목공사도면 기반 터파기 및 사토", days: 18 },
-      { no: 2, name: "2.기초공사", from: 10, to: 20, note: "지하층 및 지상층 구조 골조 공사", days: 18 },
-      { no: 3, name: "3.방수공사", from: 21, to: 25, note: "각층 실내 방수 및 최상층 옥상 우레탄 방수", days: 0 },
-      { no: 4, name: "4.칸막이공사", from: 26, to: 28, note: "철근 콘크리트 및 가설 칸막이 벽체", days: 0 },
-      { no: 5, name: "5.창호공사", from: 29, to: 34, note: "시스템 이중창 및 방화문 설치", days: 25 },
-      { no: 6, name: "6.기계및배관공사", from: 35, to: 40, note: "공조실, 기계실, 냉각탑 및 위생배관", days: 35 },
-      { no: 7, name: "7.전기및소방공사", from: 41, to: 45, note: "전등·전열·동력 케이블 배선 및 난연 전선관", days: 0 },
-      { no: 8, name: "8.인테리어공사", from: 46, to: 48, note: "각 호실 내부 인테리어 및 바닥/조명 마감", days: 35 }
-    ];
+    // (화면 estimateItems 를 그대로 옮긴 경우 그 목록의 공정별 행 구간을 그대로 쓴다)
+    const categoryRows: { no: number; name: string; from: number; to: number; note: string; days: number; count: number }[] = vbaGroups.map((g) => ({
+      no: g.no,
+      name: g.name,
+      from: g.from,
+      to: g.to,
+      note: g.note,
+      days: g.days,
+      count: g.count
+    }));
 
     categoryRows.forEach((c, idx) => {
       const r = 14 + idx;
       dashboardWorksheet[`A${r}`] = { t: "n", v: c.no };
       dashboardWorksheet[`B${r}`] = { t: "s", v: c.name };
-      dashboardWorksheet[`C${r}`] = { f: `SUMPRODUCT('건축공사비자동계산'!E${c.from}:E${c.to}, '건축공사비자동계산'!F${c.from}:F${c.to})` };
-      dashboardWorksheet[`D${r}`] = { f: `SUMPRODUCT('건축공사비자동계산'!E${c.from}:E${c.to}, '건축공사비자동계산'!H${c.from}:H${c.to})` };
-      dashboardWorksheet[`E${r}`] = { f: `SUMPRODUCT('건축공사비자동계산'!E${c.from}:E${c.to}, '건축공사비자동계산'!G${c.from}:G${c.to})` };
-      dashboardWorksheet[`F${r}`] = { f: `C${r}+D${r}+E${r}` };
+      if (c.count > 0) {
+        dashboardWorksheet[`C${r}`] = { f: `SUMPRODUCT('건축공사비자동계산'!E${c.from}:E${c.to}, '건축공사비자동계산'!F${c.from}:F${c.to})` };
+        dashboardWorksheet[`D${r}`] = { f: `SUMPRODUCT('건축공사비자동계산'!E${c.from}:E${c.to}, '건축공사비자동계산'!H${c.from}:H${c.to})` };
+        dashboardWorksheet[`E${r}`] = { f: `SUMPRODUCT('건축공사비자동계산'!E${c.from}:E${c.to}, '건축공사비자동계산'!G${c.from}:G${c.to})` };
+        dashboardWorksheet[`F${r}`] = { f: `C${r}+D${r}+E${r}` };
+      } else {
+        // 해당 공정 항목이 없는 경우(사용자가 항목을 모두 지운 경우)는 0으로 둔다.
+        dashboardWorksheet[`C${r}`] = { t: "n", v: 0 };
+        dashboardWorksheet[`D${r}`] = { t: "n", v: 0 };
+        dashboardWorksheet[`E${r}`] = { t: "n", v: 0 };
+        dashboardWorksheet[`F${r}`] = { t: "n", v: 0 };
+      }
       dashboardWorksheet[`G${r}`] = { t: "s", v: c.note };
     });
 
@@ -1650,42 +1764,52 @@ app.post("/api/download-excel", async (req, res) => {
 
     dashboardWorksheet["B34"] = { t: "s", v: "직접공사비" };
     dashboardWorksheet["D34"] = { f: "F22" };
-    dashboardWorksheet["E34"] = { t: "s", v: "공정별 총직접공사비 합계" };
+    dashboardWorksheet["E34"] = { t: "s", v: "공정별 총직접공사비 합계 (화면 견적서의 직접 공사비 소계와 동일)" };
 
     dashboardWorksheet["B35"] = { t: "s", v: "4대보험료 (노무비의 8.5%)" };
-    dashboardWorksheet["D35"] = { f: "'건축공사비자동계산'!I53" };
+    dashboardWorksheet["D35"] = hasCustomItems
+      ? { t: "n", v: screenFourInsurance }
+      : { f: `'건축공사비자동계산'!I${vbaFourRow}` };
     dashboardWorksheet["E35"] = { t: "s", v: "노무비의 8.5% 자동 반영" };
 
     dashboardWorksheet["B36"] = { t: "s", v: "공구손료 (노무비의 3.0%)" };
-    dashboardWorksheet["D36"] = { f: "'건축공사비자동계산'!I52" };
+    dashboardWorksheet["D36"] = hasCustomItems
+      ? { t: "n", v: screenToolLoss }
+      : { f: `'건축공사비자동계산'!I${vbaToolRow}` };
     dashboardWorksheet["E36"] = { t: "s", v: "소형 전동 공구 감가소모비" };
 
-    dashboardWorksheet["B37"] = { t: "s", v: "일반관리비" };
+    dashboardWorksheet["B37"] = { t: "s", v: "일반관리비 (참고)" };
     dashboardWorksheet["C37"] = { t: "n", v: 5.0 };
     dashboardWorksheet["D37"] = { f: "D34*C37/100" };
-    dashboardWorksheet["E37"] = { t: "s", v: "간접 운영 및 일반 운영비" };
+    dashboardWorksheet["E37"] = { t: "s", v: "참고 지표 — 화면 견적서 ① 합계에는 포함하지 않음" };
 
-    dashboardWorksheet["B38"] = { t: "s", v: "이윤" };
+    dashboardWorksheet["B38"] = { t: "s", v: "이윤 (참고)" };
     dashboardWorksheet["C38"] = { t: "n", v: 10.0 };
     dashboardWorksheet["D38"] = { f: "(D34+D35+D36+D37)*C38/100" };
-    dashboardWorksheet["E38"] = { t: "s", v: "시공사 적정이윤 보장" };
+    dashboardWorksheet["E38"] = { t: "s", v: "참고 지표 — 화면 견적서 ① 합계에는 포함하지 않음" };
 
     dashboardWorksheet["B39"] = { t: "s", v: "부가가치세 (VAT)" };
     dashboardWorksheet["C39"] = { t: "n", v: 10.0 };
-    dashboardWorksheet["D39"] = { f: includeVAT ? "(D34+D35+D36+D37+D38)*C39/100" : "0" };
-    dashboardWorksheet["E39"] = { t: "s", v: "부가가치세 10% 자동 반영" };
+    dashboardWorksheet["D39"] = hasCustomItems
+      ? { t: "n", v: screenVat }
+      : { f: includeVAT ? `ROUND((D34+D35+D36)*C39/100, 0)` : "0" };
+    dashboardWorksheet["E39"] = { t: "s", v: includeVAT ? "부가가치세 10% 자동 반영" : "부가가치세 제외" };
 
     dashboardWorksheet["B40"] = { t: "s", v: "① 순수 공사비 예정금액" };
-    dashboardWorksheet["D40"] = { f: "D34+D35+D36+D37+D38+D39" };
-    dashboardWorksheet["E40"] = { t: "s", v: "최종 산출 공사비 총합" };
+    dashboardWorksheet["D40"] = hasCustomItems
+      ? { t: "n", v: screenGrandTotal }
+      : { f: "D34+D35+D36+D39" };
+    dashboardWorksheet["E40"] = { t: "s", v: "화면 견적서 ① 순수 공사비 최종 합계와 동일" };
 
     dashboardWorksheet["B41"] = { t: "s", v: "② 부대비용 및 제세공과금 합계" };
     dashboardWorksheet["D41"] = { f: `'9.부대비용 및 제세공과금'!G${softCostTotalRow}` };
     dashboardWorksheet["E41"] = { t: "s", v: "인허가비, 설계/감리비, 예비비 등 부대비용" };
 
     dashboardWorksheet["B43"] = { t: "s", v: "🏢 종합 총 사업 비용 (① + ②)" };
-    dashboardWorksheet["D43"] = { f: "D40+D41" };
-    dashboardWorksheet["E43"] = { t: "s", v: "순수공사비 + 부대비용 종합 합계" };
+    dashboardWorksheet["D43"] = hasCustomItems
+      ? { t: "n", v: screenCombinedTotal }
+      : { f: "D40+D41" };
+    dashboardWorksheet["E43"] = { t: "s", v: "순수공사비 + 부대비용 종합 합계 (화면 견적서 총 사업비와 동일)" };
 
     // Section 5: 공사 기간 추정
     dashboardWorksheet["A45"] = { t: "s", v: "[ 공사 기간 추정 ]" };
@@ -1978,45 +2102,10 @@ app.post("/api/download-excel", async (req, res) => {
           ws["B" + rowNum] = { t: "s", v: item.name || "" };
           // C: 규격
           ws["C" + rowNum] = { t: "s", v: item.spec || "" };
-          // D: 수량 (연동 공식 자동 주입)
+          // D: 수량 — 화면 견적표의 수량을 그대로 넣는다(화면과 1원 단위까지 같게).
           if (isScopeMatch) {
-            if (item.id === 'c1') ws["D" + rowNum] = { f: "ROUND(('입력정보'!C11*1.3)*'입력정보'!C22, 0)" };
-            else if (item.id === 'c2') ws["D" + rowNum] = { f: "ROUND((('입력정보'!C11*1.3)*'입력정보'!C22)*1.25, 0)" };
-            else if (item.id === 'c3') ws["D" + rowNum] = { f: "ROUND((('입력정보'!C11*1.3)*'입력정보'!C22)*0.4, 0)" };
-            else if (item.id === 'c4') ws["D" + rowNum] = { f: "ROUND('입력정보'!C11*0.05, 0)" };
-            else if (item.id === 'c5') ws["D" + rowNum] = { f: "ROUND('입력정보'!C11*('입력정보'!C26/1000)*1.05, 0)" };
-            else if (item.id === 'c6') ws["D" + rowNum] = { f: "ROUND('입력정보'!C11*1.8, 0)" };
-            else if (item.id === 'c7') ws["D" + rowNum] = { f: "ROUND('입력정보'!C11*0.08, 0)" };
-            else if (item.id === 'c8') ws["D" + rowNum] = { f: "ROUND('입력정보'!C30, 0)" };
-            else if (item.id === 'c9') ws["D" + rowNum] = { f: "ROUND('입력정보'!C30, 0)" };
-            else if (item.id === 'c10') ws["D" + rowNum] = { f: "ROUND('입력정보'!C30*0.05, 0)" };
-            else if (item.id === 'c11') ws["D" + rowNum] = { f: "ROUND('입력정보'!C11*1.1, 0)" };
-            else if (item.id === 'c12') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*0.3, 0)" };
-            else if (item.id === 'c13') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*1.8, 0)" };
-            else if (item.id === 'c14') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*0.5, 0)" };
-            else if (item.id === 'c15') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*0.4, 0)" };
-            else if (item.id === 'c16') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*0.6, 0)" };
-            else if (item.id === 'c17') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*0.18, 0)" };
-            else if (item.id === 'c18') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*0.12, 0)" };
-            else if (item.id === 'c19') ws["D" + rowNum] = { f: "ROUND('입력정보'!C13*4, 0)" };
-            else if (item.id === 'c20') ws["D" + rowNum] = { f: "IF('입력정보'!C12>1000, 2, 1)" };
-            else if (item.id === 'c21') ws["D" + rowNum] = { t: "n", v: 1 };
-            else if (item.id === 'c22') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*0.8, 0)" };
-            else if (item.id === 'c23') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*1.2, 0)" };
-            else if (item.id === 'c24') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*1.0, 0)" };
-            else if (item.id === 'c25') ws["D" + rowNum] = { t: "n", v: 1 };
-            else if (item.id === 'c26') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*2.2, 0)" };
-            else if (item.id === 'c27') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*0.85, 0)" };
-            else if (item.id === 'c28') ws["D" + rowNum] = { t: "n", v: 1 };
-            else if (item.id === 'e29') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*5, 0)" };
-            else if (item.id === 'e30') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*2, 0)" };
-            else if (item.id === 'e31') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*1, 0)" };
-            else if (item.id === 'e32') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*4, 0)" };
-            else if (item.id === 'e33') ws["D" + rowNum] = { f: "ROUND('입력정보'!C12*1.5, 0)" };
-            else {
-              const qty = typeof item.quantity === "number" ? item.quantity : 1;
-              ws["D" + rowNum] = { t: "n", v: qty };
-            }
+            const qty = typeof item.quantity === "number" && Number.isFinite(item.quantity) ? item.quantity : 1;
+            ws["D" + rowNum] = { t: "n", v: qty };
           } else {
             ws["D" + rowNum] = { t: "n", v: 0 };
           }
@@ -2112,7 +2201,7 @@ app.post("/api/download-excel", async (req, res) => {
     const buildVBAConstructionSheet = (): XLSX.WorkSheet => {
       const ws: XLSX.WorkSheet = {};
       ws["A1"] = { t: "s", v: "건축공사비자동계산" };
-      ws["A2"] = { t: "s", v: "※ 모든 입력 정보와 단가가 자동으로 실시간 계산되는 메인 산출 시트입니다" };
+      ws["A2"] = { t: "s", v: "※ 화면 견적서와 같은 항목·수량·단가로 계산한 메인 산출 시트입니다" };
 
       // Headers (A4:I4)
       const vbaHeaders = ["No", "공정 분류", "품명 (Item)", "규격 / 비고", "수량", "자재비 단가", "인건비 단가 (원)", "장비비 단가 (원)", "소계 (원)"];
@@ -2120,6 +2209,55 @@ app.post("/api/download-excel", async (req, res) => {
         ws[getColLetter(colIdx) + "4"] = { t: "s", v: h };
       });
 
+      if (hasCustomItems) {
+        // 화면 견적표(estimateItems)를 공정 순서대로 그대로 옮긴다 → 대시보드 합계가 화면과 1원 단위까지 같아진다.
+        let itemNo = 0;
+        vbaGroups.forEach((g) => {
+          g.items.forEach((item, idx) => {
+            const rowNum = g.from + idx;
+            itemNo += 1;
+            const { materialUnit, laborUnit, machineryUnit } = unitBreakdownOf(item);
+            const qty = num(item.quantity, 1);
+            ws["A" + rowNum] = { t: "n", v: itemNo };
+            ws["B" + rowNum] = { t: "s", v: g.shortName };
+            ws["C" + rowNum] = { t: "s", v: item.name || "" };
+            ws["D" + rowNum] = { t: "s", v: item.spec || "" };
+            ws["E" + rowNum] = { t: "n", v: qty };
+            ws["F" + rowNum] = { t: "n", v: materialUnit };
+            ws["G" + rowNum] = { t: "n", v: laborUnit };
+            ws["H" + rowNum] = { t: "n", v: machineryUnit };
+            // 소계 = 수량 × 화면 단가(price) — 화면 항목 금액과 정확히 같게
+            ws["I" + rowNum] = { t: "n", v: qty * num(item.price, 0) };
+          });
+        });
+
+        // 합계 구간 — 화면 견적 요약 카드/인쇄본과 같은 값(반올림 포함)을 그대로 기록
+        ws["B" + vbaDirectRow] = { t: "s", v: "직접공사비 소계" };
+        ws["I" + vbaDirectRow] = { t: "n", v: screenDirect };
+
+        ws["B" + vbaLaborRow] = { t: "s", v: "직접노무비 합계" };
+        ws["I" + vbaLaborRow] = { t: "n", v: screenLabor };
+
+        ws["B" + vbaToolRow] = { t: "s", v: "공구손료 (노무비의 3.0%)" };
+        ws["I" + vbaToolRow] = { t: "n", v: screenToolLoss };
+
+        ws["B" + vbaFourRow] = { t: "s", v: "4대보험료 (노무비의 8.5%)" };
+        ws["I" + vbaFourRow] = { t: "n", v: screenFourInsurance };
+
+        const mgmtRef = screenDirect * 0.05;
+        const profitRef = (screenDirect + screenToolLoss + screenFourInsurance + mgmtRef) * 0.10;
+        ws["B" + vbaMgmtRow] = { t: "s", v: "일반관리비 (참고 · 5.0%)" };
+        ws["I" + vbaMgmtRow] = { t: "n", v: mgmtRef };
+
+        ws["B" + vbaProfitRow] = { t: "s", v: "이윤 (참고 · 10.0%)" };
+        ws["I" + vbaProfitRow] = { t: "n", v: profitRef };
+
+        ws["B" + vbaVatRow] = { t: "s", v: includeVAT ? "부가가치세 (10.0%)" : "부가가치세 (제외)" };
+        ws["I" + vbaVatRow] = { t: "n", v: screenVat };
+
+        ws["B" + vbaTotalRow] = { t: "s", v: "총 순수 공사비 예정금액" };
+        ws["I" + vbaTotalRow] = { t: "n", v: screenGrandTotal };
+      } else {
       const items = [
         { no: 1, cat: "토목공사", name: "지하층 터파기 (일반토)", spec: "표준품셈 보통토 기준, 굴착 연동", qtyF: "ROUND(('입력정보'!C11*1.3)*'입력정보'!C22, 0)", mP: 0, lP: 18000, eP: 25000 },
         { no: 2, cat: "토목공사", name: "사토처리 및 운반 (평균거리)", spec: "표준품셈 사토지 운반 15톤덤프", qtyF: "ROUND((('입력정보'!C11*1.3)*'입력정보'!C22)*1.25, 0)", mP: 0, lP: 8000, eP: 32000 },
@@ -2174,46 +2312,45 @@ app.post("/api/download-excel", async (req, res) => {
         { no: 44, cat: "인테리어공사", name: "LED 미적 조명 및 인테리어 마감", spec: "실내 LED 우물 천장 및 조명 일체", qtyF: "1", mP: 1500000, lP: 850000, eP: 150000 }
       ];
 
-      items.forEach((item, idx) => {
-        const rowNum = 5 + idx; // Rows 5 to 48
-        ws["A" + rowNum] = { t: "n", v: item.no };
-        ws["B" + rowNum] = { t: "s", v: item.cat };
-        ws["C" + rowNum] = { t: "s", v: item.name };
-        ws["D" + rowNum] = { t: "s", v: item.spec };
-        ws["E" + rowNum] = { f: item.qtyF };
-        ws["F" + rowNum] = { t: "n", v: item.mP };
-        ws["G" + rowNum] = { t: "n", v: item.lP };
-        ws["H" + rowNum] = { t: "n", v: item.eP };
-        ws["I" + rowNum] = { f: `E${rowNum}*(F${rowNum}+G${rowNum}+H${rowNum})` };
-      });
+        items.forEach((item, idx) => {
+          const rowNum = 5 + idx; // Rows 5 to 48
+          ws["A" + rowNum] = { t: "n", v: item.no };
+          ws["B" + rowNum] = { t: "s", v: item.cat };
+          ws["C" + rowNum] = { t: "s", v: item.name };
+          ws["D" + rowNum] = { t: "s", v: item.spec };
+          ws["E" + rowNum] = { f: item.qtyF };
+          ws["F" + rowNum] = { t: "n", v: item.mP };
+          ws["G" + rowNum] = { t: "n", v: item.lP };
+          ws["H" + rowNum] = { t: "n", v: item.eP };
+          ws["I" + rowNum] = { f: `E${rowNum}*(F${rowNum}+G${rowNum}+H${rowNum})` };
+        });
 
-      // Rows 50 to 57 for Totals
-      ws["B50"] = { t: "s", v: "직접공사비 소계" };
-      ws["I50"] = { f: "SUM(I5:I48)" };
+        ws["B" + vbaDirectRow] = { t: "s", v: "직접공사비 소계" };
+        ws["I" + vbaDirectRow] = { f: `SUM(I5:I${vbaLastItemRow})` };
 
-      ws["B51"] = { t: "s", v: "직접노무비 합계" };
-      ws["I51"] = { f: "SUMPRODUCT(E5:E48,G5:G48)" };
+        ws["B" + vbaLaborRow] = { t: "s", v: "직접노무비 합계" };
+        ws["I" + vbaLaborRow] = { f: `SUMPRODUCT(E5:E${vbaLastItemRow},G5:G${vbaLastItemRow})` };
 
-      ws["B52"] = { t: "s", v: "공구손료 (노무비의 3.0%)" };
-      ws["I52"] = { f: "I51*0.03" };
+        ws["B" + vbaToolRow] = { t: "s", v: "공구손료 (노무비의 3.0%)" };
+        ws["I" + vbaToolRow] = { f: `ROUND(I${vbaLaborRow}*0.03, 0)` };
 
-      ws["B53"] = { t: "s", v: "4대보험료 (노무비의 8.5%)" };
-      ws["I53"] = { f: "I51*0.085" };
+        ws["B" + vbaFourRow] = { t: "s", v: "4대보험료 (노무비의 8.5%)" };
+        ws["I" + vbaFourRow] = { f: `ROUND(I${vbaLaborRow}*0.085, 0)` };
 
-      ws["B54"] = { t: "s", v: "일반관리비 (5.0%)" };
-      ws["I54"] = { f: "I50*0.05" };
+        ws["B" + vbaMgmtRow] = { t: "s", v: "일반관리비 (참고 · 5.0%)" };
+        ws["I" + vbaMgmtRow] = { f: `I${vbaDirectRow}*0.05` };
 
-      ws["B55"] = { t: "s", v: "이윤 (10.0%)" };
-      ws["I55"] = { f: "(I50+I52+I53+I54)*0.10" };
+        ws["B" + vbaProfitRow] = { t: "s", v: "이윤 (참고 · 10.0%)" };
+        ws["I" + vbaProfitRow] = { f: `(I${vbaDirectRow}+I${vbaToolRow}+I${vbaFourRow}+I${vbaMgmtRow})*0.10` };
 
-      const vatRate = includeVAT ? "0.10" : "0.00";
-      ws["B56"] = { t: "s", v: "부가가치세 (10.0%)" };
-      ws["I56"] = { f: `(I50+I52+I53+I54+I55)*${vatRate}` };
+        ws["B" + vbaVatRow] = { t: "s", v: includeVAT ? "부가가치세 (10.0%)" : "부가가치세 (제외)" };
+        ws["I" + vbaVatRow] = { f: includeVAT ? `ROUND((I${vbaDirectRow}+I${vbaToolRow}+I${vbaFourRow})*0.10, 0)` : "0" };
 
-      ws["B57"] = { t: "s", v: "총 순수 공사비 예정금액" };
-      ws["I57"] = { f: "I50+I52+I53+I54+I55+I56" };
+        ws["B" + vbaTotalRow] = { t: "s", v: "총 순수 공사비 예정금액" };
+        ws["I" + vbaTotalRow] = { f: `I${vbaDirectRow}+I${vbaToolRow}+I${vbaFourRow}+I${vbaVatRow}` };
+      }
 
-      ws["!ref"] = "A1:I57";
+      ws["!ref"] = `A1:I${vbaTotalRow}`;
       ws["!cols"] = [
         { wch: 6 },  // A (No)
         { wch: 15 }, // B (공정 분류)
@@ -2724,11 +2861,11 @@ app.post("/api/download-excel", async (req, res) => {
             cell.z = "#,##0";
           }
         } else if (sheetName === "건축공사비자동계산") {
-          if (rowNum >= 5 && rowNum <= 30) {
-            if (["F", "G", "H", "I"].includes(colLetter)) {
+          if (rowNum >= 5 && rowNum <= vbaLastItemRow) {
+            if (["E", "F", "G", "H", "I"].includes(colLetter)) {
               cell.z = "#,##0";
             }
-          } else if (rowNum >= 32 && rowNum <= 39) {
+          } else if (rowNum >= vbaTotalsStartRow && rowNum <= vbaTotalRow) {
             if (colLetter === "I") {
               cell.z = "#,##0";
             }
@@ -2878,6 +3015,70 @@ app.post("/api/download-excel", async (req, res) => {
           }
         };
       }
+    }
+
+    // ── 1) 모든 수식을 서버에서 계산한 결과값으로 바꾼다(수식 셀 0개) ──────────
+    // 수식·단가표·산출 근거가 그대로 남으면 손님이 다른 견적에 복사해 돌려쓸 수 있어,
+    // 내려받는 파일에는 숫자·문자 결과값만 남긴다.
+    const evalResult = evaluateWorkbookFormulas(workbook);
+    console.log(`[excel] 수식 ${evalResult.converted}개를 계산된 값으로 변환했습니다.`, evalResult.bySheet);
+
+    // ── 2) 구매자 워터마크 + 시트 보호 ────────────────────────────────────────
+    const orderName = String(gate.order.name || "").trim() || "구매자";
+    const orderId = String(gate.order.id || "").trim();
+    const issuedSource = gate.order.approvedAt || gate.order.createdAt || new Date().toISOString();
+    const issuedDate = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Seoul",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date(issuedSource));
+    const watermarkText = `발급: ${orderName} · 주문번호: ${orderId} · 발급일: ${issuedDate} | 본 파일은 발급자 전용 견적 결과표로 무단 복제·재배포를 금합니다.`;
+
+    for (const sheetName of workbook.SheetNames) {
+      const ws = workbook.Sheets[sheetName];
+      if (!ws) continue;
+
+      const refText = typeof ws["!ref"] === "string" ? ws["!ref"] : "A1:A1";
+      const range = XLSX.utils.decode_range(refText);
+      const wmRowIdx = range.e.r + 2; // 마지막 사용 행에서 한 줄 띄고 워터마크
+      const wmRowNum = wmRowIdx + 1;
+      const wmEndCol = Math.max(range.e.c, 4); // 최소 A~E 폭으로 병합
+
+      ws["A" + wmRowNum] = {
+        t: "s",
+        v: watermarkText,
+        s: {
+          font: { name: "맑은 고딕", sz: 9, italic: true, color: { rgb: "7F7F7F" } },
+          alignment: { vertical: "center", horizontal: "left", wrapText: false },
+        },
+      };
+      const merges = Array.isArray(ws["!merges"]) ? ws["!merges"] : [];
+      merges.push({ s: { r: wmRowIdx, c: 0 }, e: { r: wmRowIdx, c: wmEndCol } });
+      ws["!merges"] = merges;
+      range.e.r = Math.max(range.e.r, wmRowIdx);
+      ws["!ref"] = XLSX.utils.encode_range(range);
+
+      // 시트 보호: 열기 비밀번호는 걸지 않고, 편집·수식 변경만 잠근다.
+      // (인쇄·보기·셀 선택은 허용 → 손님이 열어서 확인·인쇄하는 데는 지장 없음)
+      ws["!protect"] = {
+        sheet: true,
+        objects: true,
+        scenarios: true,
+        selectLockedCells: false,   // 셀 선택 허용
+        selectUnlockedCells: false, // 셀 선택 허용
+        formatCells: true,          // 편집 잠금
+        formatColumns: true,
+        formatRows: true,
+        insertColumns: true,
+        insertRows: true,
+        insertHyperlinks: true,
+        deleteColumns: true,
+        deleteRows: true,
+        sort: true,
+        autoFilter: true,
+        pivotTables: true,
+      } as any;
     }
 
     const buffer = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });

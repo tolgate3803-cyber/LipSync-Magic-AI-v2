@@ -2,24 +2,23 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { Check, Copy, FileSpreadsheet, Loader2, RefreshCw, X } from "lucide-react";
 import {
-  EXCEL_ACCOUNT_HOLDER,
-  EXCEL_BANK_ACCOUNT,
-  EXCEL_BANK_NAME,
-  EXCEL_CONTACT_PHONE,
-  EXCEL_DEPOSITOR_EXAMPLE,
-  EXCEL_DEPOSITOR_SUFFIX,
-  EXCEL_PRICE,
-  EXCEL_PRODUCT_NAME,
-  clearSavedExcelOrderId,
+  ACCOUNT_HOLDER,
+  BANK_ACCOUNT,
+  BANK_NAME,
+  CONTACT_PHONE,
+  clearSavedOrderId,
   formatWon,
-  getSavedExcelOrderId,
-  saveExcelOrderId,
+  getSavedOrderId,
+  productOf,
+  saveOrderId,
+  type OrderProductType,
 } from "../lib/excelOrder";
 
 export type ExcelOrderInfo = {
   id: string;
   status: "pending" | "approved" | "rejected";
   amount: number;
+  productType?: OrderProductType;
   productName?: string;
   name?: string;
   createdAt?: string;
@@ -30,16 +29,18 @@ export type ExcelOrderInfo = {
 
 export type ExcelPaywallModalProps = {
   open: boolean;
+  /** 어떤 유료 상품의 안내인지: calc(맞춤 계산 이용권 10,000원) | excel(엑셀 50,000원) */
+  productType: OrderProductType;
   onClose: () => void;
-  /** 입금 확인(승인)된 주문이 확인되면 호출 — 부모(App)가 이어서 엑셀을 내려받는다. */
-  onApproved: (orderId: string) => void;
+  /** 입금 확인(승인)된 주문이 확인되면 호출 — 부모(App)가 이어서 엑셀 다운로드·이용권 적용을 한다. */
+  onApproved: (orderId: string, order?: ExcelOrderInfo) => void;
   /** 신청 주문에 참고로 함께 저장할 견적서 제목 */
   estimateTitle?: string;
 };
 
 const STATUS_LABEL: Record<ExcelOrderInfo["status"], string> = {
   pending: "입금 확인 대기",
-  approved: "승인 완료 · 다운로드 가능",
+  approved: "승인 완료 · 이용 가능",
   rejected: "취소된 주문",
 };
 
@@ -64,10 +65,14 @@ const isContactValue = (value: string): boolean => {
 
 export default function ExcelPaywallModal({
   open,
+  productType,
   onClose,
   onApproved,
   estimateTitle,
 }: ExcelPaywallModalProps) {
+  const product = productOf(productType);
+  const priceText = formatWon(product.amount);
+
   const [name, setName] = useState("");
   const [contact, setContact] = useState("");
   const [order, setOrder] = useState<ExcelOrderInfo | null>(null);
@@ -110,68 +115,72 @@ export default function ExcelPaywallModal({
     }
   }, []);
 
-  const refreshOrder = useCallback(async (id: string, opts?: { silent?: boolean }) => {
-    const target = String(id || "").trim().toUpperCase();
-    if (!target) return;
-    if (!opts?.silent) {
-      setChecking(true);
-      setError("");
-    }
-    try {
-      const res = await fetch(`/api/excel-orders/${encodeURIComponent(target)}`, {
-        cache: "no-store",
-        signal: AbortSignal.timeout(12000),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        order?: ExcelOrderInfo;
-        error?: string;
-      };
-      if (res.ok && data?.ok && data.order) {
-        setOrder(data.order);
-        if (data.order.status === "approved") {
-          if (approvedNotifiedRef.current !== data.order.id) {
-            approvedNotifiedRef.current = data.order.id;
-            onApprovedRef.current(data.order.id);
-          }
-        } else if (!opts?.silent) {
-          setNotice(
-            data.order.status === "pending"
-              ? "아직 입금 확인 전입니다. 입금하신 뒤 잠시 후 다시 [상태 조회]를 눌러 주세요."
-              : "취소된 주문입니다. [새로 신청하기]로 다시 주문해 주세요.",
-          );
-        }
-      } else if (res.status === 404) {
-        if (getSavedExcelOrderId() === target) clearSavedExcelOrderId();
-        setOrder(null);
-        if (!opts?.silent) setNotice("저장된 주문번호를 찾지 못해 새로 신청할 수 있게 했습니다.");
-      } else if (!opts?.silent) {
-        setError(data?.error || "주문 상태를 확인하지 못했습니다. 잠시 뒤 다시 시도해 주세요.");
+  const refreshOrder = useCallback(
+    async (id: string, opts?: { silent?: boolean }) => {
+      const target = String(id || "").trim().toUpperCase();
+      if (!target) return;
+      if (!opts?.silent) {
+        setChecking(true);
+        setError("");
       }
-    } catch {
-      if (!opts?.silent) setError("서버에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요.");
-    } finally {
-      if (!opts?.silent) setChecking(false);
-    }
-  }, []);
+      try {
+        const res = await fetch(`/api/excel-orders/${encodeURIComponent(target)}`, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(12000),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          order?: ExcelOrderInfo;
+          error?: string;
+        };
+        if (res.ok && data?.ok && data.order) {
+          setOrder(data.order);
+          if (data.order.status === "approved") {
+            if (approvedNotifiedRef.current !== data.order.id) {
+              approvedNotifiedRef.current = data.order.id;
+              onApprovedRef.current(data.order.id, data.order);
+            }
+          } else if (!opts?.silent) {
+            setNotice(
+              data.order.status === "pending"
+                ? "아직 입금 확인 전입니다. 입금하신 뒤 잠시 후 다시 [상태 조회]를 눌러 주세요."
+                : "취소된 주문입니다. [새로 신청하기]로 다시 주문해 주세요.",
+            );
+          }
+        } else if (res.status === 404) {
+          if (getSavedOrderId(productType) === target) clearSavedOrderId(productType);
+          setOrder(null);
+          if (!opts?.silent) setNotice("저장된 주문번호를 찾지 못해 새로 신청할 수 있게 했습니다.");
+        } else if (!opts?.silent) {
+          setError(data?.error || "주문 상태를 확인하지 못했습니다. 잠시 뒤 다시 시도해 주세요.");
+        }
+      } catch {
+        if (!opts?.silent) setError("서버에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요.");
+      } finally {
+        if (!opts?.silent) setChecking(false);
+      }
+    },
+    [productType],
+  );
 
-  // 모달을 열 때마다 저장된 주문번호가 있으면 그 상태를 확인한다.
+  // 모달을 열 때마다 저장된(상품별) 주문번호가 있으면 그 상태를 확인한다.
   useEffect(() => {
     if (!open) return;
     setError("");
     setNotice("");
     setCopied("");
     approvedNotifiedRef.current = "";
-    const saved = getSavedExcelOrderId();
+    const saved = getSavedOrderId(productType);
     if (saved) {
-      setOrder({ id: saved, status: "pending", amount: EXCEL_PRICE });
+      setOrder({ id: saved, status: "pending", amount: product.amount, productType: product.type, productName: product.name });
       void refreshOrder(saved, { silent: true });
     } else {
       setOrder(null);
     }
-  }, [open, refreshOrder]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, productType, refreshOrder]);
 
-  // 입금 확인 대기 중이면 10초마다 조용히 상태를 다시 확인한다(승인되면 자동으로 다운로드).
+  // 입금 확인 대기 중이면 10초마다 조용히 상태를 다시 확인한다(승인되면 자동 적용).
   const orderId = order?.id || "";
   const orderStatus = order?.status || "";
   useEffect(() => {
@@ -202,7 +211,8 @@ export default function ExcelPaywallModal({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: AbortSignal.timeout(15000),
-        body: JSON.stringify({ name: n, contact: c, estimateTitle: estimateTitle || "" }),
+        // 금액은 서버가 productType(calc 10,000 / excel 50,000)으로 고정한다.
+        body: JSON.stringify({ name: n, contact: c, estimateTitle: estimateTitle || "", productType }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
@@ -213,11 +223,13 @@ export default function ExcelPaywallModal({
         setError(data?.error || "주문을 만들지 못했습니다. 잠시 뒤 다시 시도해 주세요.");
         return;
       }
-      saveExcelOrderId(data.order.id);
+      saveOrderId(productType, data.order.id);
       approvedNotifiedRef.current = "";
       setOrder(data.order);
       setNotice(
-        "주문이 접수되었습니다. 아래 계좌로 19,000원을 입금하신 뒤 [상태 조회]를 눌러 주세요. 승인되면 엑셀이 바로 내려받아집니다.",
+        `주문이 접수되었습니다. 아래 계좌로 ${priceText}을 입금하신 뒤 [상태 조회]를 눌러 주세요. 승인되면 ${
+          productType === "excel" ? "엑셀이 바로 내려받아집니다." : "맞춤 계산 이용권이 바로 적용됩니다."
+        }`,
       );
     } catch {
       setError("서버에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요.");
@@ -227,7 +239,7 @@ export default function ExcelPaywallModal({
   };
 
   const startNewOrder = () => {
-    clearSavedExcelOrderId();
+    clearSavedOrderId(productType);
     approvedNotifiedRef.current = "";
     setOrder(null);
     setNotice("");
@@ -235,8 +247,16 @@ export default function ExcelPaywallModal({
   };
 
   const depositorBase = (order?.name || name).trim();
-  const depositorName = depositorBase ? `${depositorBase}${EXCEL_DEPOSITOR_SUFFIX}` : "";
-  const depositorDisplay = depositorName || `예: ${EXCEL_DEPOSITOR_EXAMPLE}`;
+  const depositorName = depositorBase ? `${depositorBase}${product.depositorSuffix}` : "";
+  const depositorDisplay = depositorName || `예: ${product.depositorExample}`;
+
+  const approvedMessage =
+    productType === "excel"
+      ? "입금 확인이 완료되었습니다. 엑셀 파일(.xlsx)을 내려받습니다…"
+      : "입금 확인이 완료되었습니다. 이제 추가 맞춤 계산·조건 변경 재계산·A4 인쇄/PDF를 이용할 수 있습니다.";
+  const pendingMessage = `위 계좌로 ${priceText}을 입금하신 뒤 [상태 조회]를 눌러 주세요. 승인되면 ${
+    productType === "excel" ? "엑셀이 바로 내려받아집니다." : "이용권이 바로 적용됩니다."
+  }.`;
 
   return (
     <AnimatePresence>
@@ -255,7 +275,8 @@ export default function ExcelPaywallModal({
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
-            aria-label="건축견적 엑셀 유료 다운로드 안내"
+            aria-label={product.modalTitle}
+            data-product-type={productType}
             className="flex max-h-[93vh] w-full max-w-[540px] flex-col overflow-hidden rounded-2xl border border-[#D8CFC0] bg-[#E8E0D2] text-left text-[#1C1917] shadow-2xl"
           >
             {/* 헤더 */}
@@ -266,10 +287,10 @@ export default function ExcelPaywallModal({
                 </div>
                 <div className="min-w-0">
                   <p className="text-[10px] font-extrabold tracking-wider text-[#6EE7B7]">
-                    유료 상품 · 무통장 입금
+                    {productType === "calc" ? "맞춤 계산 이용권 · 무통장 입금" : "유료 상품 · 무통장 입금"}
                   </p>
                   <h3 className="truncate text-sm font-extrabold text-[#FAF8F5] sm:text-base">
-                    건축견적 엑셀 다운로드 안내
+                    {product.modalTitle}
                   </h3>
                 </div>
               </div>
@@ -291,17 +312,15 @@ export default function ExcelPaywallModal({
                   <div className="min-w-0">
                     <p className="text-[11px] font-bold text-[#6E655D]">상품</p>
                     <p className="mt-0.5 text-[13px] font-extrabold leading-snug text-[#1C1917]">
-                      {EXCEL_PRODUCT_NAME}
+                      {product.name}
                     </p>
                   </div>
                   <p className="shrink-0 rounded-lg bg-[#059669] px-2.5 py-1 text-sm font-extrabold tabular-nums text-white">
-                    {formatWon(EXCEL_PRICE)}
+                    {priceText}
                   </p>
                 </div>
                 <p className="mt-2 text-[11px] font-medium leading-relaxed text-[#5F574F]">
-                  화면의 42개 공정 견적 계산 · 총 공사비 확인 · A4 인쇄/PDF 저장 · 나라장터 입찰공고
-                  조회는 <strong className="text-[#064E3B]">무료</strong>입니다. 엑셀 원본 파일
-                  (.xlsx · 14시트) 다운로드만 19,000원 유료입니다.
+                  {product.description}
                 </p>
               </div>
 
@@ -310,17 +329,17 @@ export default function ExcelPaywallModal({
                 <p className="text-[11px] font-extrabold text-[#6EE7B7]">입금 계좌</p>
                 <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
                   <p className="text-[13px] font-bold sm:text-sm">
-                    {EXCEL_BANK_NAME}{" "}
+                    {BANK_NAME}{" "}
                     <span className="tabular-nums tracking-tight text-[#6EE7B7]">
-                      {EXCEL_BANK_ACCOUNT}
+                      {BANK_ACCOUNT}
                     </span>
                     <span className="ml-1.5 text-[11px] font-semibold text-[#E7E2D8]">
-                      예금주 {EXCEL_ACCOUNT_HOLDER}
+                      예금주 {ACCOUNT_HOLDER}
                     </span>
                   </p>
                   <button
                     type="button"
-                    onClick={() => void copyText(EXCEL_BANK_ACCOUNT, "account")}
+                    onClick={() => void copyText(BANK_ACCOUNT, "account")}
                     className="flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#6E655D] bg-[#302B26] px-3 py-1.5 text-[11.5px] font-extrabold text-[#FAF8F5] transition-colors hover:bg-[#3D3630]"
                   >
                     {copied === "account" ? (
@@ -335,8 +354,8 @@ export default function ExcelPaywallModal({
                 <div className="mt-3 rounded-xl border border-[#6E655D] bg-[#4A433D] p-3">
                   <p className="text-[11px] font-medium leading-relaxed text-[#E7E2D8]">
                     입금자명은 신청자 이름 뒤에{" "}
-                    <strong className="text-white">{EXCEL_DEPOSITOR_SUFFIX}</strong>을 붙여 주세요.{" "}
-                    <span className="text-[#C9C2B6]">예: {EXCEL_DEPOSITOR_EXAMPLE}</span>
+                    <strong className="text-white">{product.depositorSuffix}</strong>을 붙여 주세요.{" "}
+                    <span className="text-[#C9C2B6]">예: {product.depositorExample}</span>
                   </p>
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[12.5px] font-extrabold text-[#6EE7B7]">
@@ -391,10 +410,10 @@ export default function ExcelPaywallModal({
                   </div>
                   <p className="mt-1.5 text-[11px] font-medium leading-relaxed text-[#5F574F]">
                     {order.status === "approved"
-                      ? "입금 확인이 완료되었습니다. 엑셀 파일(.xlsx)을 내려받습니다…"
+                      ? approvedMessage
                       : order.status === "rejected"
                         ? "취소된 주문입니다. [새로 신청하기]로 다시 주문해 주세요."
-                        : "위 계좌로 19,000원을 입금하신 뒤 [상태 조회]를 눌러 주세요. 승인되면 엑셀이 바로 내려받아집니다."}
+                        : pendingMessage}
                   </p>
                   <div className="mt-2.5 flex flex-wrap gap-2">
                     {order.status !== "approved" && (
@@ -458,8 +477,8 @@ export default function ExcelPaywallModal({
                     <span>{creating ? "주문 접수 중…" : "신청 및 입금 계좌 확인"}</span>
                   </button>
                   <p className="mt-2 text-[10.5px] leading-relaxed text-[#6E655D]">
-                    신청하면 주문번호가 발급됩니다. 입금 확인(승인) 후 같은 주문번호로 엑셀을
-                    내려받을 수 있습니다.
+                    신청하면 주문번호가 발급됩니다. 입금 확인(승인) 후 같은 주문번호로{" "}
+                    {productType === "excel" ? "엑셀을 내려받을 수 있습니다." : "맞춤 계산 이용권을 사용할 수 있습니다."}
                   </p>
                 </div>
               )}
@@ -479,10 +498,10 @@ export default function ExcelPaywallModal({
             {/* 하단 문의 */}
             <div className="flex flex-col gap-2 border-t border-[#D8CFC0] bg-[#EFE9DC] px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
               <a
-                href={`sms:${EXCEL_CONTACT_PHONE.replace(/[^0-9]/g, "")}`}
+                href={`sms:${CONTACT_PHONE.replace(/[^0-9]/g, "")}`}
                 className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#059669]/40 bg-[#F7F4EC] px-3 text-[12px] font-extrabold text-[#064E3B] hover:bg-[#D1FAE5]"
               >
-                💬 문자 문의 ({EXCEL_CONTACT_PHONE})
+                💬 문자 문의 ({CONTACT_PHONE})
               </a>
               <button
                 type="button"
