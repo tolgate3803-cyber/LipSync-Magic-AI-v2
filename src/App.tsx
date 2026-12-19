@@ -60,6 +60,7 @@ import IntroVideoSection from './components/IntroVideoSection';
 import PageNav, { scrollPageToTop } from './components/PageNav';
 import ExcelPaywallModal from './components/ExcelPaywallModal';
 import { getSavedExcelOrderId, saveExcelOrderId, getSavedCalcOrderId, saveCalcOrderId, getFreeCalcUsed, saveFreeCalcUsed } from './lib/excelOrder';
+import { ESTIMATE_DISCLAIMER } from './lib/disclaimer';
 
 interface EstimateItem {
   id: string;
@@ -5324,7 +5325,7 @@ export default function App() {
                   <div>수신인 서명: ____________</div>
                 </div>
                 <p style={{ fontSize: 9, marginTop: 14, color: '#444', lineHeight: 1.5 }}>
-                  * 본 견적서는 앱에 내장된 표준품셈 기준 단가표로 산출한 참고 자료입니다. 실제 계약 금액은 현장 조건과 물가 변동에 따라 달라질 수 있습니다.
+                  {ESTIMATE_DISCLAIMER}
                 </p>
               </div>, document.body)}
 
@@ -5389,6 +5390,13 @@ export default function App() {
                     ))}
                   </ul>
                 )}
+              </div>
+
+              {/* 참고용 · 면책 고지 (견적 결과 화면 하단) */}
+              <div className="mt-3 rounded-2xl border border-[#D8CFC0] bg-[#EFE9DC] px-4 py-3 text-left">
+                <p className="text-[11px] text-[#302B26] font-medium leading-relaxed break-keep">
+                  {ESTIMATE_DISCLAIMER}
+                </p>
               </div>
 
             </div>

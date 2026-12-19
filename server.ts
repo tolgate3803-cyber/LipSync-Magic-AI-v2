@@ -5,6 +5,7 @@ import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import XLSX from "xlsx-js-style";
 import { evaluateWorkbookFormulas } from "./excel-formula";
+import { ESTIMATE_DISCLAIMER } from "./src/lib/disclaimer";
 import { createAdminAnalytics } from "./server-analytics";
 import { registerBiddingApplications } from "./bidding-applications";
 import { registerExcelOrders } from "./excel-orders";
@@ -1834,7 +1835,14 @@ app.post("/api/download-excel", async (req, res) => {
     dashboardWorksheet["C50"] = { f: "SUM(C47:C49)" };
     dashboardWorksheet["D50"] = { t: "s", v: "기상 이변 없을 시 예상 순수 공기" };
 
-    dashboardWorksheet["!ref"] = "A1:H50";
+    // Section 6: 참고용·면책 고지 (계산 오차·실제 공사비 차이로 인한 분쟁 예방)
+    dashboardWorksheet["A52"] = { t: "s", v: ESTIMATE_DISCLAIMER };
+    dashboardWorksheet["!merges"] = [{ s: { r: 51, c: 0 }, e: { r: 51, c: 7 } }]; // A52:H52 병합
+    const dashboardDisclaimerRows: any[] = [];
+    dashboardDisclaimerRows[51] = { hpt: 48 }; // 긴 문구가 세 줄까지 보이도록 행 높이 확보
+    dashboardWorksheet["!rows"] = dashboardDisclaimerRows;
+
+    dashboardWorksheet["!ref"] = "A1:H52";
     dashboardWorksheet["!cols"] = [
       { wch: 15 }, // A
       { wch: 25 }, // B
@@ -2918,6 +2926,15 @@ app.post("/api/download-excel", async (req, res) => {
           continue;
         }
 
+        // 종합대시보드 하단 참고용·면책 고지 (52행) — 회색 이탤릭, 줄바꿈
+        if (sheetName === "종합대시보드" && rowNum === 52 && colLetter === "A") {
+          cell.s = {
+            font: { name: "맑은 고딕", sz: 9, italic: true, color: { rgb: "7F7F7F" } },
+            alignment: { vertical: "center", horizontal: "left", wrapText: true }
+          };
+          continue;
+        }
+
         // Subsection title block: [ 1. 기본 정보 ], [ 2. 자재비 산출 ], etc.
         if (cellVal.startsWith("[") && cellVal.endsWith("]")) {
           cell.s = {
@@ -3057,6 +3074,28 @@ app.post("/api/download-excel", async (req, res) => {
       merges.push({ s: { r: wmRowIdx, c: 0 }, e: { r: wmRowIdx, c: wmEndCol } });
       ws["!merges"] = merges;
       range.e.r = Math.max(range.e.r, wmRowIdx);
+
+      // 참고용·면책 고지: 워터마크 바로 아래 줄에도 같은 문구를 남긴다.
+      // (종합대시보드는 본문 하단(A52)에 이미 고지가 있어 중복하지 않는다)
+      if (sheetName !== "종합대시보드") {
+        const discRowIdx = wmRowIdx + 1;
+        const discRowNum = discRowIdx + 1;
+        ws["A" + discRowNum] = {
+          t: "s",
+          v: ESTIMATE_DISCLAIMER,
+          s: {
+            font: { name: "맑은 고딕", sz: 9, italic: true, color: { rgb: "7F7F7F" } },
+            alignment: { vertical: "center", horizontal: "left", wrapText: true },
+          },
+        };
+        merges.push({ s: { r: discRowIdx, c: 0 }, e: { r: discRowIdx, c: wmEndCol } });
+        ws["!merges"] = merges;
+        range.e.r = Math.max(range.e.r, discRowIdx);
+        const discRows: any[] = Array.isArray(ws["!rows"]) ? ws["!rows"] : [];
+        discRows[discRowIdx] = { hpt: 48 };
+        ws["!rows"] = discRows;
+      }
+
       ws["!ref"] = XLSX.utils.encode_range(range);
 
       // 시트 보호: 열기 비밀번호는 걸지 않고, 편집·수식 변경만 잠근다.

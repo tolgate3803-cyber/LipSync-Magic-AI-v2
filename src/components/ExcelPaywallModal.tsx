@@ -13,6 +13,7 @@ import {
   saveOrderId,
   type OrderProductType,
 } from "../lib/excelOrder";
+import { ESTIMATE_DISCLAIMER } from "../lib/disclaimer";
 
 export type ExcelOrderInfo = {
   id: string;
@@ -493,6 +494,11 @@ export default function ExcelPaywallModal({
                   {error}
                 </p>
               ) : null}
+
+              {/* 참고용 · 면책 고지 (맞춤 계산 · 엑셀 공통) */}
+              <p className="rounded-xl border border-[#D8CFC0] bg-[#EFE9DC] px-3 py-2.5 text-[10.5px] font-medium leading-relaxed break-keep text-[#5F574F]">
+                {ESTIMATE_DISCLAIMER}
+              </p>
             </div>
 
             {/* 하단 문의 */}
