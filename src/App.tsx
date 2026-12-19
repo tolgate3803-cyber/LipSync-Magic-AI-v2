@@ -360,11 +360,23 @@ export default function App() {
       body: JSON.stringify({ consumeFreeTrial: true }),
     }).catch(() => {});
   };
+  // 입력칸을 타이핑하는 동안에는 매 글자마다 잠기지 않도록, 입력이 잠깐 멈추면(1.2초 뒤) 무료 1회를 소진한다.
+  const freeCalcTimerRef = useRef<number | null>(null);
+  const markFreeCalcUsedSoon = () => {
+    if (typeof window === 'undefined') return;
+    if (freeCalcTimerRef.current) window.clearTimeout(freeCalcTimerRef.current);
+    freeCalcTimerRef.current = window.setTimeout(() => {
+      freeCalcTimerRef.current = null;
+      markFreeCalcUsed();
+    }, 1200);
+  };
   // 조건 변경처럼 화면에서 바로 다시 계산하는 동작의 잠금 확인. (무료 1회는 통과 후 소진)
-  const checkCalcAllowed = (): boolean => {
+  //  defer: true → 타이핑·연속 조작 한 묶음을 1회로 보고 입력이 멈춘 뒤 소진
+  const checkCalcAllowed = (opts?: { defer?: boolean }): boolean => {
     if (calcUnlocked) return true;
     if (!freeCalcUsed) {
-      markFreeCalcUsed();
+      if (opts?.defer) markFreeCalcUsedSoon();
+      else markFreeCalcUsed();
       return true;
     }
     setPaywallProduct('calc');
@@ -890,7 +902,7 @@ export default function App() {
     }
     const specs = specsToSync || buildGenSpecs;
     // 조건 변경 재계산: 무료 체험 1회 소진 후에는 승인된 calc/excel 주문이 있어야 한다.
-    if (!checkCalcAllowed()) return;
+    if (!checkCalcAllowed({ defer: true })) return;
 
     const footprintSqm = Math.round(specs.footprintAreaSqm || 396.7);
     const siteSqm = Math.round(specs.siteAreaSqm || 661.2);
@@ -2175,7 +2187,7 @@ export default function App() {
   };
 
   const addEstimateItem = () => {
-    if (!checkCalcAllowed()) return;
+    if (!checkCalcAllowed({ defer: true })) return;
     const newItem: EstimateItem = {
       id: Date.now().toString(),
       category: "기초공사",
@@ -2189,7 +2201,7 @@ export default function App() {
   };
 
   const deleteEstimateItem = (id: string) => {
-    if (!checkCalcAllowed()) return;
+    if (!checkCalcAllowed({ defer: true })) return;
     if (estimateItems.length <= 1) {
       setErrorHeader("최소 한 개의 품목은 유지해야 합니다.");
       return;
@@ -2198,7 +2210,7 @@ export default function App() {
   };
 
   const updateEstimateItem = (id: string, field: keyof EstimateItem, value: any) => {
-    if (!checkCalcAllowed()) return;
+    if (!checkCalcAllowed({ defer: true })) return;
     setEstimateItems(estimateItems.map(item => {
       if (item.id === id) {
         return { ...item, [field]: value };
@@ -2208,7 +2220,7 @@ export default function App() {
   };
 
   const addSoftCostItem = () => {
-    if (!checkCalcAllowed()) return;
+    if (!checkCalcAllowed({ defer: true })) return;
     const newItem: EstimateItem = {
       id: Date.now().toString(),
       category: "부대비용",
@@ -2223,7 +2235,7 @@ export default function App() {
   };
 
   const deleteSoftCostItem = (id: string) => {
-    if (!checkCalcAllowed()) return;
+    if (!checkCalcAllowed({ defer: true })) return;
     if (softCostItems.length <= 1) {
       setErrorHeader("최소 한 개의 부대비용 품목은 유지해야 합니다.");
       return;
@@ -2232,7 +2244,7 @@ export default function App() {
   };
 
   const updateSoftCostItem = (id: string, field: keyof EstimateItem, value: any) => {
-    if (!checkCalcAllowed()) return;
+    if (!checkCalcAllowed({ defer: true })) return;
     setSoftCostItems(softCostItems.map(item => {
       if (item.id === id) {
         return { ...item, [field]: value };
@@ -2242,7 +2254,7 @@ export default function App() {
   };
 
   const loadQuoteTemplate = (index: number) => {
-    if (!checkCalcAllowed()) return;
+    if (!checkCalcAllowed({ defer: true })) return;
     const template = QUOTE_TEMPLATES[index];
     setEstimateTitle(template.title);
     // 표준 공정 id(c1…)를 유지해야 현재 입력한 면적·층수로 수량이 다시 계산된다.
@@ -4058,7 +4070,7 @@ export default function App() {
                       type="number"
                       id="master-land-area"
                       value={masterLandArea}
-                      onChange={(e) => { if (!checkCalcAllowed()) return; markManualInput(); setMasterLandArea(parseFloat(e.target.value) || 0); }}
+                      onChange={(e) => { if (!checkCalcAllowed({ defer: true })) return; markManualInput(); setMasterLandArea(parseFloat(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -4070,7 +4082,7 @@ export default function App() {
                         id="master-pyung-area"
                         value={masterPyungArea}
                         onChange={(e) => {
-                          if (!checkCalcAllowed()) return;
+                          if (!checkCalcAllowed({ defer: true })) return;
                           markManualInput();
                           const pyung = parseFloat(e.target.value) || 0;
                           setMasterPyungArea(pyung);
@@ -4090,7 +4102,7 @@ export default function App() {
                         id="master-building-area"
                         value={masterBuildingArea}
                         onChange={(e) => {
-                          if (!checkCalcAllowed()) return;
+                          if (!checkCalcAllowed({ defer: true })) return;
                           markManualInput();
                           const area = parseFloat(e.target.value) || 0;
                           setMasterBuildingArea(area);
@@ -4110,7 +4122,7 @@ export default function App() {
                       type="number"
                       id="master-floors-above"
                       value={masterFloorsAbove}
-                      onChange={(e) => { if (!checkCalcAllowed()) return; markManualInput(); setMasterFloorsAbove(parseInt(e.target.value) || 0); }}
+                      onChange={(e) => { if (!checkCalcAllowed({ defer: true })) return; markManualInput(); setMasterFloorsAbove(parseInt(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -4120,7 +4132,7 @@ export default function App() {
                       type="number"
                       id="master-floors-below"
                       value={masterFloorsBelow}
-                      onChange={(e) => { if (!checkCalcAllowed()) return; markManualInput(); setMasterFloorsBelow(parseInt(e.target.value) || 0); }}
+                      onChange={(e) => { if (!checkCalcAllowed({ defer: true })) return; markManualInput(); setMasterFloorsBelow(parseInt(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -4130,7 +4142,7 @@ export default function App() {
                       type="number"
                       id="master-building-height"
                       value={masterBuildingHeight}
-                      onChange={(e) => { if (!checkCalcAllowed()) return; markManualInput(); setMasterBuildingHeight(parseFloat(e.target.value) || 0); }}
+                      onChange={(e) => { if (!checkCalcAllowed({ defer: true })) return; markManualInput(); setMasterBuildingHeight(parseFloat(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -4143,7 +4155,7 @@ export default function App() {
                       step="0.1"
                       id="master-floor-height"
                       value={masterFloorHeight}
-                      onChange={(e) => { if (!checkCalcAllowed()) return; setMasterFloorHeight(parseFloat(e.target.value) || 0); }}
+                      onChange={(e) => { if (!checkCalcAllowed({ defer: true })) return; setMasterFloorHeight(parseFloat(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -4154,7 +4166,7 @@ export default function App() {
                       step="0.1"
                       id="master-water-level"
                       value={masterWaterLevel}
-                      onChange={(e) => { if (!checkCalcAllowed()) return; setMasterWaterLevel(parseFloat(e.target.value) || 0); }}
+                      onChange={(e) => { if (!checkCalcAllowed({ defer: true })) return; setMasterWaterLevel(parseFloat(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -4165,7 +4177,7 @@ export default function App() {
                       step="0.1"
                       id="master-excavation-depth"
                       value={masterExcavationDepth}
-                      onChange={(e) => { if (!checkCalcAllowed()) return; setMasterExcavationDepth(parseFloat(e.target.value) || 0); }}
+                      onChange={(e) => { if (!checkCalcAllowed({ defer: true })) return; setMasterExcavationDepth(parseFloat(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -4177,7 +4189,7 @@ export default function App() {
                       type="number"
                       id="master-foundation-thickness"
                       value={masterFoundationThickness}
-                      onChange={(e) => { if (!checkCalcAllowed()) return; setMasterFoundationThickness(parseInt(e.target.value) || 0); }}
+                      onChange={(e) => { if (!checkCalcAllowed({ defer: true })) return; setMasterFoundationThickness(parseInt(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -4197,7 +4209,7 @@ export default function App() {
                       type="number"
                       id="master-roof-area"
                       value={masterRoofArea}
-                      onChange={(e) => { if (!checkCalcAllowed()) return; setMasterRoofArea(parseFloat(e.target.value) || 0); }}
+                      onChange={(e) => { if (!checkCalcAllowed({ defer: true })) return; setMasterRoofArea(parseFloat(e.target.value) || 0); }}
                       className="w-full min-h-[42px] bg-[#F7F4EC] border border-[#D8CFC0] rounded-xl px-3 py-2 text-xs font-semibold text-[#1C1917] focus:border-[#059669] outline-none tabular-nums"
                     />
                   </div>
@@ -4265,7 +4277,7 @@ export default function App() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
                   <button
                     type="button"
-                    onClick={() => { if (!checkCalcAllowed()) return; setCostTier('economy'); }}
+                    onClick={() => { if (!checkCalcAllowed({ defer: true })) return; setCostTier('economy'); }}
                     className={`min-h-[84px] p-3.5 rounded-xl border flex flex-col text-left transition-colors relative cursor-pointer ${
                       costTier === 'economy'
                         ? 'bg-stone-200 border-stone-600 shadow-xs'
@@ -4279,7 +4291,7 @@ export default function App() {
 
                   <button
                     type="button"
-                    onClick={() => { if (!checkCalcAllowed()) return; setCostTier('standard'); }}
+                    onClick={() => { if (!checkCalcAllowed({ defer: true })) return; setCostTier('standard'); }}
                     className={`min-h-[84px] p-3.5 rounded-xl border flex flex-col text-left transition-colors relative cursor-pointer ${
                       costTier === 'standard'
                         ? 'bg-[#D1FAE5] border-[#059669] shadow-xs'
@@ -4293,7 +4305,7 @@ export default function App() {
 
                   <button
                     type="button"
-                    onClick={() => { if (!checkCalcAllowed()) return; setCostTier('premium'); }}
+                    onClick={() => { if (!checkCalcAllowed({ defer: true })) return; setCostTier('premium'); }}
                     className={`min-h-[84px] p-3.5 rounded-xl border flex flex-col text-left transition-colors relative cursor-pointer ${
                       costTier === 'premium'
                         ? 'bg-violet-100 border-violet-700 shadow-xs'
@@ -4307,7 +4319,7 @@ export default function App() {
 
                   <button
                     type="button"
-                    onClick={() => { if (!checkCalcAllowed()) return; setCostTier('luxury'); }}
+                    onClick={() => { if (!checkCalcAllowed({ defer: true })) return; setCostTier('luxury'); }}
                     className={`min-h-[84px] p-3.5 rounded-xl border flex flex-col text-left transition-colors relative cursor-pointer ${
                       costTier === 'luxury'
                         ? 'bg-rose-100 border-rose-700 shadow-xs'
