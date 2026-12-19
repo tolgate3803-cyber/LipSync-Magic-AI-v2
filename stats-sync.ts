@@ -42,6 +42,8 @@ export type StatsSync = {
 type Options = {
   /** `ojust` | `jip1` | `mwodun` — 사이트별로 다른 문서에 저장합니다. */
   site: string;
+  /** Firestore 문서 이름을 직접 지정(기본 `analytics_<site>_v1`). 예: `usage_ojust_v1` */
+  docId?: string;
   /** 지금 메모리에 있는 통계 스냅샷(직렬화 가능한 객체). */
   getPayload: () => unknown;
   /** 외부 저장소에서 읽은 스냅샷을 메모리에 합칩니다. */
@@ -80,7 +82,7 @@ export function startStatsSync(options: Options): StatsSync {
   const label = options.label || `[stats-sync:${options.site}]`;
   const intervalMs = options.intervalMs ?? 45000;
   const cfg = resolveConfig();
-  const docId = `analytics_${options.site}_v1`.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const docId = (options.docId || `analytics_${options.site}_v1`).replace(/[^a-zA-Z0-9_-]/g, "_");
 
   let dirty = false;
   let flushing: Promise<void> | null = null;

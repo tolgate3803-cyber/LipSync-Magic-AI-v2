@@ -225,6 +225,81 @@ type Stats = {
 
 const n = (v: number | undefined) => (typeof v === "number" ? v.toLocaleString("ko-KR") : "-");
 
+/** GET /api/admin/usage — 실시간 서버 메모리(RAM)·트래픽(대역폭) 사용량 */
+type ServerUsage = {
+  ok: boolean;
+  site: string;
+  serverTime: string;
+  memory: {
+    rssMB: number;
+    heapUsedMB: number;
+    heapTotalMB: number;
+    limitMB: number;
+    usedPercent: number;
+    heapPercent: number;
+    uptimeSeconds: number;
+  };
+  traffic: {
+    todayKey: string;
+    monthKey: string;
+    todayBytes: number;
+    todayMB: number;
+    monthBytes: number;
+    monthMB: number;
+    monthGB: number;
+    limitMB: number;
+    limitGB: number;
+    usedPercent: number;
+    trackingStartedAt: string;
+    monthTrackingStartedAt?: string | null;
+    lastSyncAt?: string | null;
+    storageEnabled?: boolean;
+  };
+};
+
+const formatUsageMB = (mb: number): string => {
+  if (!Number.isFinite(mb)) return "-";
+  if (mb >= 100) return Math.round(mb).toLocaleString("ko-KR");
+  return (Math.round(mb * 10) / 10).toLocaleString("ko-KR");
+};
+
+/** 전송 바이트를 MB로 표시 — 1MB 미만도 0으로 뭉개지지 않게 소수 둘째 자리까지 보여 줍니다. */
+const formatTrafficMB = (bytes: number): string => {
+  const mb = bytes / (1024 * 1024);
+  if (!Number.isFinite(mb) || mb <= 0) return "0";
+  if (mb < 1) return mb.toFixed(2);
+  if (mb < 100) return (Math.round(mb * 10) / 10).toLocaleString("ko-KR");
+  return Math.round(mb).toLocaleString("ko-KR");
+};
+
+const formatUptime = (seconds: number): string => {
+  const s = Math.max(0, Math.round(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (h > 0) return `${h}시간 ${m}분`;
+  if (m > 0) return `${m}분 ${s % 60}초`;
+  return `${s}초`;
+};
+
+const formatKstDateTime = (iso?: string | null): string => {
+  if (!iso) return "-";
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "-";
+  return new Date(t).toLocaleString("ko-KR", {
+    timeZone: "Asia/Seoul",
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+};
+
+const usageBarClass = (pct: number): string => {
+  if (pct >= 85) return "bg-red-500";
+  if (pct >= 60) return "bg-amber-500";
+  return "bg-emerald-500";
+};
+
 /** 영어 기능 이름이 그대로 노출되지 않도록, 모르는 이름도 한국어로 풀어 씁니다. */
 const EVENT_TOKENS: Record<string, string> = {
   bidding: "입찰",
@@ -304,6 +379,9 @@ export default function AdminDashboard({
   const [configured, setConfigured] = useState(true);
   const [stats, setStats] = useState<Stats | null>(null);
   const [loadedAt, setLoadedAt] = useState("");
+  /** 실시간 서버 메모리·트래픽 사용량 (#admin 카드) */
+  const [usage, setUsage] = useState<ServerUsage | null>(null);
+  const [usageError, setUsageError] = useState("");
   const [apps, setApps] = useState<BiddingApplication[]>([]);
   const [appStatuses, setAppStatuses] = useState<string[]>([]);
   const [blocks, setBlocks] = useState<BlockedCompany[]>([]);
@@ -395,6 +473,25 @@ export default function AdminDashboard({
     }
   }, []);
 
+  const loadUsage = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/usage", { credentials: "same-origin", cache: "no-store" });
+      if (res.status === 401) {
+        setPhase("login");
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as ServerUsage;
+      if (data?.ok) {
+        setUsage(data);
+        setUsageError("");
+      } else {
+        setUsageError("사용량을 불러오지 못했습니다.");
+      }
+    } catch {
+      setUsageError("사용량을 불러오지 못했습니다.");
+    }
+  }, []);
+
   const loadStats = useCallback(async () => {
     const res = await fetch("/api/admin/stats", { credentials: "same-origin", cache: "no-store" });
     if (res.status === 401) {
@@ -431,8 +528,9 @@ export default function AdminDashboard({
       setDeviceInternal(Boolean(data.deviceMarked));
       setPhase("stats");
       setLoadedAt(new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }));
+      void loadUsage();
     }
-  }, []);
+  }, [loadUsage]);
 
   /** #admin을 연 브라우저는 기본으로 '관리자·점검'으로 표시해 고객 숫자에서 뺍니다. */
   useEffect(() => {
@@ -515,9 +613,10 @@ export default function AdminDashboard({
       loadStats().catch(() => {});
       loadApps().catch(() => {});
       loadExcelOrders().catch(() => {});
+      loadUsage().catch(() => {});
     }, 60000);
     return () => window.clearInterval(timer);
-  }, [phase, loadStats, loadApps, loadExcelOrders]);
+  }, [phase, loadStats, loadApps, loadExcelOrders, loadUsage]);
 
   const login = async () => {
     if (busy) return;
@@ -1123,6 +1222,81 @@ export default function AdminDashboard({
                   </p>
                 ) : null}
               </div>
+            </section>
+
+            {/* 📡 실시간 서버 메모리 · 트래픽 사용량 (Render 무료 플랜 512MB / 월 5GB 기준) */}
+            <section className="mt-3 rounded-3xl border border-[#E0D6C4] bg-white p-4 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-[15px] font-extrabold" style={{ color: accent }}>
+                    📡 실시간 서버 메모리 · 트래픽 사용량
+                  </p>
+                  <p className="mt-0.5 text-[12.5px] leading-relaxed text-[#6B6459]">
+                    Render 무료 플랜(메모리 512MB · 대역폭 월 5GB) 기준
+                    {usage ? ` · ${formatKstDateTime(usage.serverTime)} 갱신` : ""}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadUsage()}
+                  className="rounded-xl border border-[#D8CFC0] bg-[#FBFAF7] px-3 py-1.5 text-[12px] font-bold text-[#3F3A33]"
+                >
+                  ↻ 사용량 새로고침
+                </button>
+              </div>
+
+              {!usage ? (
+                <p className="mt-3 rounded-2xl border border-dashed border-[#D8CFC0] bg-[#FBFAF7] px-4 py-5 text-center text-sm text-[#8A8378]">
+                  {usageError || "서버 사용량을 불러오는 중입니다…"}
+                </p>
+              ) : (
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {/* 현재 서버 메모리(RAM) */}
+                  <div className="rounded-2xl border border-[#EFE8DA] bg-[#FBFAF7] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[12.5px] font-bold text-[#3F3A33]">현재 메모리(RAM)</p>
+                      <p className="font-mono text-[13px] font-extrabold tabular-nums text-[#1C1917]">
+                        {formatUsageMB(usage.memory.rssMB)} MB / {usage.memory.limitMB} MB ({usage.memory.usedPercent}%)
+                      </p>
+                    </div>
+                    <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[#EFE8DA]">
+                      <div
+                        className={`h-full rounded-full transition-all ${usageBarClass(usage.memory.usedPercent)}`}
+                        style={{ width: `${Math.min(100, usage.memory.usedPercent)}%` }}
+                      />
+                    </div>
+                    <p className="mt-1.5 font-mono text-[11.5px] tabular-nums text-[#6B6459]">
+                      heap {formatUsageMB(usage.memory.heapUsedMB)} / {formatUsageMB(usage.memory.heapTotalMB)} MB · 서버 가동 {formatUptime(usage.memory.uptimeSeconds)}
+                    </p>
+                  </div>
+
+                  {/* 이번 달 서버 트래픽(측정치) */}
+                  <div className="rounded-2xl border border-[#EFE8DA] bg-[#FBFAF7] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[12.5px] font-bold text-[#3F3A33]">이번 달 서버 트래픽(측정치)</p>
+                      <p className="font-mono text-[13px] font-extrabold tabular-nums text-[#1C1917]">
+                        {formatTrafficMB(usage.traffic.monthBytes)} MB / {usage.traffic.limitMB.toLocaleString("ko-KR")} MB ({usage.traffic.limitGB}GB, {usage.traffic.usedPercent}%)
+                      </p>
+                    </div>
+                    <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[#EFE8DA]">
+                      <div
+                        className={`h-full rounded-full transition-all ${usageBarClass(usage.traffic.usedPercent)}`}
+                        style={{ width: `${Math.min(100, usage.traffic.usedPercent)}%` }}
+                      />
+                    </div>
+                    <p className="mt-1.5 text-[12px] text-[#5B554C]">
+                      오늘 트래픽 <span className="font-mono font-bold tabular-nums">{formatTrafficMB(usage.traffic.todayBytes)} MB</span> · 측정 시작{" "}
+                      <span className="font-semibold">
+                        {formatKstDateTime(usage.traffic.monthTrackingStartedAt || usage.traffic.trackingStartedAt)}
+                      </span>
+                    </p>
+                    <p className="mt-1 text-[11px] leading-relaxed text-[#8A8378]">
+                      측정 시작일부터 지금까지 서버가 내보낸 양입니다(서버 재시작·재배포 후에도 이어짐). Render 대시보드 공식 청구와 소폭 차이가 있을 수 있습니다.
+                    </p>
+                  </div>
+                </div>
+              )}
+              {usageError && usage ? <p className="mt-2 text-[11.5px] text-[#B45309]">{usageError}</p> : null}
             </section>
 
             <section className="mt-8">

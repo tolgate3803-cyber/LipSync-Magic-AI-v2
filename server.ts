@@ -7,6 +7,7 @@ import XLSX from "xlsx-js-style";
 import { evaluateWorkbookFormulas } from "./excel-formula";
 import { ESTIMATE_DISCLAIMER } from "./src/lib/disclaimer";
 import { createAdminAnalytics } from "./server-analytics";
+import { createUsageTracker } from "./usage-tracker";
 import { registerBiddingApplications } from "./bidding-applications";
 import { registerExcelOrders } from "./excel-orders";
 
@@ -14,6 +15,17 @@ dotenv.config();
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
+
+// 실시간 서버 메모리(RAM) · 트래픽(대역폭) 사용량 측정 (#admin 「📡 실시간 서버 메모리 · 트래픽 사용량」 카드)
+// public 정적 파일까지 포함해 모든 응답이 실제로 내보낸 바이트를 세도록 정적 파일 미들웨어보다 먼저 붙입니다.
+const usageTracker = createUsageTracker({
+  site: "jip1",
+  dataFile: path.join(process.cwd(), "data", "usage_stats.json"),
+  memoryLimitMB: 512,
+  monthlyTrafficLimitMB: 5120,
+  label: "[usage:jip1]",
+});
+app.use(usageTracker.middleware);
 
 // 무료 대역폭(월 5GB)을 아끼기 위한 정적 파일 캐시 정책.
 // Vite가 붙인 해시가 있는 /assets/*는 영구 캐시, 이름이 고정된 영상·이미지는 하루 캐시.
@@ -79,6 +91,13 @@ const analytics = createAdminAnalytics(app, {
   siteTitle: "건축도면 자동설계",
   cookieName: "jip1_admin",
   site: "jip1",
+});
+
+// 실시간 서버 메모리(RAM) · 트래픽(대역폭) 사용량 (#admin 화면 카드)
+// Render 무료 플랜 한도(메모리 512MB · 대역폭 월 5GB) 대비 지금 쓰는 양을 돌려줍니다.
+app.get("/api/admin/usage", analytics.requireAdmin, (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(usageTracker.snapshot());
 });
 
 // 입찰 분석·자문 신청 접수(공개)와 사장님 전용 신청 관리(/api/admin/bidding-applications).
@@ -3632,6 +3651,10 @@ async function startServer() {
   await Promise.race([
     analytics.ready,
     new Promise((resolve) => setTimeout(resolve, 6000)),
+  ]);
+  await Promise.race([
+    usageTracker.ready,
+    new Promise((resolve) => setTimeout(resolve, 4000)),
   ]);
   await Promise.race([
     biddingApps.ready,
