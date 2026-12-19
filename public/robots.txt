@@ -2,4 +2,4 @@ User-agent: *
 Allow: /
 Disallow: /api/
 
-Sitemap: https://jip1-hnrh.onrender.com/sitemap.xml
+Sitemap: https://jip.ojust.kr/sitemap.xml

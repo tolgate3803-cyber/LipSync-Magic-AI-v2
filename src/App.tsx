@@ -7083,13 +7083,13 @@ export default function App() {
                   <input
                     type="text"
                     readOnly
-                    value={typeof window !== 'undefined' ? window.location.origin : 'https://jip1-hnrh.onrender.com'}
+                    value={typeof window !== 'undefined' ? window.location.origin : 'https://jip.ojust.kr'}
                     className="flex-1 min-h-[44px] bg-[#F7F4EC] border border-[#D8CFC0] focus:border-[#059669] rounded-xl px-3 py-2 text-[11px] font-mono text-[#064E3B] select-all outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => {
-                      navigator.clipboard?.writeText(typeof window !== 'undefined' ? window.location.origin : 'https://jip1-hnrh.onrender.com').catch(() => {});
+                      navigator.clipboard?.writeText(typeof window !== 'undefined' ? window.location.origin : 'https://jip.ojust.kr').catch(() => {});
                       setCopiedLink(true);
                       setTimeout(() => setCopiedLink(false), 2000);
                     }}
@@ -7160,7 +7160,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    navigator.clipboard?.writeText(typeof window !== 'undefined' ? window.location.origin : 'https://jip1-hnrh.onrender.com').catch(() => {});
+                    navigator.clipboard?.writeText(typeof window !== 'undefined' ? window.location.origin : 'https://jip.ojust.kr').catch(() => {});
                     setCopiedLink(true);
                     setTimeout(() => setCopiedLink(false), 2000);
                   }}
