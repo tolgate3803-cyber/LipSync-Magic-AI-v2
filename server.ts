@@ -30,7 +30,11 @@ app.use(usageTracker.middleware);
 // 무료 대역폭(월 5GB)을 아끼기 위한 정적 파일 캐시 정책.
 // Vite가 붙인 해시가 있는 /assets/*는 영구 캐시, 이름이 고정된 영상·이미지는 하루 캐시.
 const staticCacheHeaders = (res: express.Response, filePath: string) => {
-  if (/[\\/]assets[\\/]/.test(filePath)) {
+  const base = path.basename(filePath).toLowerCase();
+  // 서비스 워커·매니페스트·첫 화면은 항상 최신 버전을 확인하도록 캐시하지 않습니다.
+  if (base === "sw.js" || base === "manifest.webmanifest" || base === "manifest.json" || base === "index.html") {
+    res.setHeader("Cache-Control", "no-cache");
+  } else if (/[\\/]assets[\\/]/.test(filePath)) {
     res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
   } else if (/\.(mp4|webm|m4a|mp3|jpg|jpeg|png|webp|avif|gif|svg|ico|woff2?)$/i.test(filePath)) {
     res.setHeader("Cache-Control", "public, max-age=86400");
@@ -38,6 +42,19 @@ const staticCacheHeaders = (res: express.Response, filePath: string) => {
     res.setHeader("Cache-Control", "public, max-age=600");
   }
 };
+
+// PWA 매니페스트·서비스 워커: 콘텐츠 타입과 캐시 헤더를 항상 올바르게 내려줍니다.
+app.get(["/manifest.webmanifest", "/manifest.json"], (_req, res) => {
+  res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache");
+  res.sendFile(path.join(process.cwd(), "public", "manifest.webmanifest"));
+});
+app.get("/sw.js", (_req, res) => {
+  res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Service-Worker-Allowed", "/");
+  res.sendFile(path.join(process.cwd(), "public", "sw.js"));
+});
 
 // Serve public directory statically at the root (guarantees manifest.json and sw.js are served immediately)
 app.use(express.static(path.join(process.cwd(), "public"), { setHeaders: staticCacheHeaders }));

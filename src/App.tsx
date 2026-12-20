@@ -2990,7 +2990,7 @@ export default function App() {
               onClick={handleInstallClick}
               className="min-h-[38px] px-3.5 py-1.5 bg-[#059669] hover:bg-[#047857] text-white text-[11px] font-bold rounded-xl border-none transition-colors cursor-pointer shrink-0 flex items-center gap-1.5 shadow-sm"
             >
-              <span>설치 안내</span>
+              <span>홈 화면에 앱 설치</span>
               <DownloadCloud size={13} className="text-white" />
             </button>
           </div>
@@ -7142,6 +7142,11 @@ export default function App() {
                     <li>메뉴를 아래로 내려 <strong className="text-[#064E3B]">[홈 화면에 추가]</strong>를 누르면 바탕화면에 설치됩니다.</li>
                   </ol>
                 </div>
+
+                {/* Other browsers notice */}
+                <p className="text-[11px] text-[#302B26] font-medium leading-relaxed bg-[#EFE9DC] border border-[#D8CFC0] rounded-2xl p-3.5">
+                  💡 지금 쓰는 브라우저에 설치 버튼이 보이지 않으면, 휴대폰의 <strong className="text-[#1C1917]">Chrome</strong> 또는 <strong className="text-[#1C1917]">Safari</strong>로 이 주소를 열어 위 방법대로 설치해 주세요. PC 크롬에서는 주소창 오른쪽의 설치 아이콘을 눌러도 됩니다.
+                </p>
               </div>
 
               {/* Google Play Tester Link */}

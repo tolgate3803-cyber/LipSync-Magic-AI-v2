@@ -1,28 +1,32 @@
 {
   "id": "/",
   "name": "건축도면 자동설계",
-  "short_name": "건축자동설계",
-  "description": "AI 도면 변환, 스마트 견적 및 유튜브 크리에이터 동영상 제작 등 건축도면 자동설계 프로그램",
-  "theme_color": "#F7F4EC",
-  "background_color": "#F7F4EC",
-  "display": "standalone",
+  "short_name": "건축도면",
+  "description": "평수만 입력하면 42개 공정 무료 견적, 도면 3D 입체 변환과 엑셀 견적서, 실시간 나라장터 건축 입찰공고 조회까지 한 번에",
+  "lang": "ko",
+  "dir": "ltr",
   "start_url": "/",
   "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "background_color": "#F7F4EC",
+  "theme_color": "#F7F4EC",
+  "categories": ["business", "productivity", "utilities"],
   "icons": [
     {
-      "src": "/pwa-192x192.png?v=3",
+      "src": "/pwa-192x192.png?v=4",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-512x512.png?v=3",
+      "src": "/pwa-512x512.png?v=4",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/pwa-maskable-512x512.png?v=3",
+      "src": "/pwa-maskable-512x512.png?v=4",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
