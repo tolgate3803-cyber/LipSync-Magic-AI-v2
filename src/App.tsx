@@ -467,9 +467,10 @@ export default function App() {
         const choice = await deferredInstallPrompt.userChoice;
         if (choice?.outcome === 'accepted') {
           setIsAppInstalled(true);
-          setDeferredInstallPrompt(null);
-          return;
         }
+        // 설치를 취소해도 안내 모달을 띄우지 않고 그대로 닫습니다.
+        setDeferredInstallPrompt(null);
+        return;
       } catch (e) {
         console.error("Install prompt error:", e);
       }
