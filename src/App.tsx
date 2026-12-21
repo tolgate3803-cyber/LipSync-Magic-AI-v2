@@ -5246,7 +5246,7 @@ export default function App() {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-3">
                   <a href="sms:010-2459-9811" className="min-h-[46px] rounded-xl bg-[#F7F4EC] hover:bg-[#EFE9DC] text-[#064E3B] border border-[#059669]/40 text-xs font-extrabold flex items-center justify-center gap-1.5 text-center px-2">
-                    💬 문자 상담 · 문의 (010-2459-9811)
+                    💬 오주소프트 문자 상담 · 1811-1992 / 010-2459-9811
                   </a>
                   {supplierPhone ? (
                     <a href={'tel:' + supplierPhone.replace(/[^0-9+]/g, '')} className="min-h-[46px] rounded-xl bg-[#F7F4EC] hover:bg-[#EFE9DC] text-[#064E3B] border border-[#D8CFC0] text-xs font-extrabold flex items-center justify-center gap-1.5">

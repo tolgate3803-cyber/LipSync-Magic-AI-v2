@@ -507,7 +507,7 @@ export default function ExcelPaywallModal({
                 href={`sms:${CONTACT_PHONE.replace(/[^0-9]/g, "")}`}
                 className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#059669]/40 bg-[#F7F4EC] px-3 text-[12px] font-extrabold text-[#064E3B] hover:bg-[#D1FAE5]"
               >
-                💬 문자 문의 ({CONTACT_PHONE})
+                💬 오주소프트 문자 문의 · 1811-1992 / {CONTACT_PHONE}
               </a>
               <button
                 type="button"
