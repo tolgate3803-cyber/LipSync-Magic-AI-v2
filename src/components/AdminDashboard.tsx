@@ -67,6 +67,11 @@ type BiddingApplication = {
   signatureDataUrl?: string;
   settleStatus: string;
   depositConfirmedAt: string;
+  depositDeclaredAt?: string;
+  depositDeclaredAmount?: number;
+  depositDeclaredName?: string;
+  autoUnlockedAt?: string;
+  unlockRevokedAt?: string;
   refundedAt: string;
   settledAt: string;
   blockedAt: string;
@@ -670,6 +675,7 @@ export default function AdminDashboard({
       reason?: string;
       recommendedPrice?: number;
       recommendedNote?: string;
+      revokeUnlock?: boolean;
     },
   ): Promise<boolean> => {
     if (appsBusyId) return false;
@@ -1757,6 +1763,30 @@ export default function AdminDashboard({
                           {app.settledAt ? ` · 완납 ${new Date(app.settledAt).toLocaleDateString("ko-KR")}` : ""}
                           {app.blockedAt ? ` · 차단 ${new Date(app.blockedAt).toLocaleDateString("ko-KR")}` : ""}
                         </p>
+                        {app.depositDeclaredAt && !app.depositConfirmedAt ? (
+                          <div className="mt-2 rounded-xl border border-[#F59E0B]/60 bg-[#FEF3C7]/70 px-2.5 py-2">
+                            <p className="text-[11.5px] font-extrabold leading-relaxed text-[#92400E]">
+                              ⚡ 입금 신고·자동 개방됨 (사장님 확인 전) · {new Date(app.depositDeclaredAt).toLocaleString("ko-KR", { hour12: false })}
+                              {app.depositDeclaredAmount ? ` · 신고 금액 ${won(app.depositDeclaredAmount)}원` : ""}
+                              {app.depositDeclaredName ? ` · 입금자명 ${app.depositDeclaredName}` : ""}
+                            </p>
+                            <p className="mt-0.5 text-[10.5px] font-medium leading-relaxed text-[#92400E]">
+                              통장에서 실제 입금을 확인하세요. 입금이 맞으면 위 ‘계약금 5% 확인’을, 허위 신고면 아래 개방 취소를 누르세요.
+                            </p>
+                            {app.autoUnlockedAt && !app.unlockRevokedAt ? (
+                              <button type="button" disabled={appsBusyId === app.id}
+                                onClick={() => { if (window.confirm("허위 신고로 보고 자동 개방을 취소할까요? 추천 예상가가 다시 잠깁니다.")) void patchApp(app, { revokeUnlock: true }); }}
+                                className="mt-1.5 min-h-[36px] rounded-lg border border-[#BE123C]/50 bg-white px-2.5 py-1.5 text-[11px] font-extrabold text-[#9F1239] disabled:opacity-50">
+                                허위 신고 — 자동 개방 취소
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        {app.unlockRevokedAt ? (
+                          <p className="mt-2 rounded-xl border border-[#BE123C]/40 bg-[#FECDD3]/50 px-2.5 py-2 text-[11px] font-extrabold text-[#9F1239]">
+                            자동 개방 취소됨 · {new Date(app.unlockRevokedAt).toLocaleString("ko-KR", { hour12: false })} (입금 확인 시 다시 열립니다)
+                          </p>
+                        ) : null}
                       </div>
 
                       {/* 🎯 추천 예상가 입력·전달 */}

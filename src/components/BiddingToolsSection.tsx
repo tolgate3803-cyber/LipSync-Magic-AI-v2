@@ -365,6 +365,12 @@ type LookupItem = {
   recommendedPrice: number;
   recommendedNote: string;
   recommendedUpdatedAt: string;
+  recommendedAuto?: boolean;
+  estimatedPrice?: number;
+  unlocked?: boolean;
+  depositDeclaredAt?: string;
+  autoUnlockedAt?: string;
+  unlockRevokedAt?: string;
 };
 
 /** 정산 상태 색상 */
@@ -432,6 +438,15 @@ export default function BiddingToolsSection({
   );
   /** 접수 완료 화면에서 입금자명 안내에 쓸 업체명(폼 초기화 전에 보관) */
   const [applyDoneCompany, setApplyDoneCompany] = useState<string>('');
+  const [applyDoneBizNo, setApplyDoneBizNo] = useState<string>('');
+  const [applyDoneLast4, setApplyDoneLast4] = useState<string>('');
+  const [declareAgree, setDeclareAgree] = useState<boolean>(false);
+  const [declareBusy, setDeclareBusy] = useState<boolean>(false);
+  const [declareError, setDeclareError] = useState<string>('');
+  const [declareDone, setDeclareDone] = useState<{ price: number; note: string; estimatedPrice: number } | null>(null);
+  const [lookupDeclareAgree, setLookupDeclareAgree] = useState<Record<string, boolean>>({});
+  const [lookupDeclareBusy, setLookupDeclareBusy] = useState<string>('');
+  const [lookupDeclareError, setLookupDeclareError] = useState<string>('');
   /** 서버(환경변수)에 인증키가 연결돼 있으면 방문자는 키를 넣지 않아도 조회된다. */
   const [serverKeyReady, setServerKeyReady] = useState<boolean>(false);
   const [keyChecked, setKeyChecked] = useState<boolean>(false);
@@ -635,6 +650,11 @@ export default function BiddingToolsSection({
     setApplyDoneId('');
     setApplyDoneFee(null);
     setApplyDoneCompany('');
+    setApplyDoneBizNo('');
+    setApplyDoneLast4('');
+    setDeclareAgree(false);
+    setDeclareError('');
+    setDeclareDone(null);
     setApplyOpen(true);
   };
 
@@ -758,6 +778,8 @@ export default function BiddingToolsSection({
       }
       setApplyBlocked(false);
       setApplyDoneCompany(applyForm.company.trim());
+      setApplyDoneBizNo(applyBizDigits);
+      setApplyDoneLast4(applyForm.contact.replace(/[^0-9]/g, '').slice(-4));
       setApplyDoneId(data.id || '접수');
       setApplyDoneFee(
         Number.isFinite(Number(data.feeTotal))
@@ -778,6 +800,61 @@ export default function BiddingToolsSection({
     } finally {
       setApplyBusy(false);
     }
+  };
+
+  /** 계약금 입금 신고 → 관리자 확인 없이 추천 예상가 자동 개방 */
+  const declareDeposit = async (payload: Record<string, unknown>) => {
+    const response = await fetch('/api/bidding/deposit-declare', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      credentials: 'same-origin',
+      signal: AbortSignal.timeout(20000),
+      body: JSON.stringify(payload),
+    });
+    const data = (await response.json().catch(() => ({}))) as {
+      ok?: boolean; error?: string; recommendedPrice?: number; recommendedNote?: string; estimatedPrice?: number;
+    };
+    if (!response.ok || !data?.ok) throw new Error(data?.error || '입금 신고를 접수하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+    return data;
+  };
+
+  const submitDeclareDone = async () => {
+    if (declareBusy || !declareAgree) return;
+    setDeclareBusy(true); setDeclareError('');
+    try {
+      const fee = applyDoneFee || applyFee;
+      const data = await declareDeposit({
+        id: applyDoneId, bizNo: applyDoneBizNo, company: applyDoneCompany,
+        contactLast4: applyDoneLast4, amount: fee.contract5,
+        depositorName: `${applyDoneCompany}(입찰계약금)`, declared: true,
+      });
+      setDeclareDone({ price: Number(data.recommendedPrice) || 0, note: data.recommendedNote || '', estimatedPrice: Number(data.estimatedPrice) || 0 });
+    } catch (e) { setDeclareError(e instanceof Error ? e.message : '입금 신고에 실패했습니다.'); }
+    finally { setDeclareBusy(false); }
+  };
+
+  const submitLookupDeclare = async (item: LookupItem) => {
+    if (lookupDeclareBusy || !lookupDeclareAgree[item.ref]) return;
+    setLookupDeclareBusy(item.ref); setLookupDeclareError('');
+    try {
+      await declareDeposit({
+        ref: item.ref, bizNo: lookupForm.bizNo.replace(/[^0-9]/g, ''), company: lookupForm.company.trim() || item.company,
+        contactLast4: lookupForm.last4, amount: item.contract5,
+        depositorName: `${item.company}(입찰계약금)`, declared: true,
+      });
+      await submitLookup();
+    } catch (e) { setLookupDeclareError(e instanceof Error ? e.message : '입금 신고에 실패했습니다.'); }
+    finally { setLookupDeclareBusy(''); }
+  };
+
+  /** 개방된 공고 추정가격을 투찰가 계산기에 넣고 계산기로 이동 */
+  const loadToCalculator = (estimatedPrice: number, noticeName?: string) => {
+    if (estimatedPrice > 0) {
+      setBaseAmount(fmtAmount(String(Math.round(estimatedPrice))));
+      setLoadedLabel(`신청 공고${noticeName ? ` "${noticeName}"` : ''} 추정가격 ${won(estimatedPrice)}원을 기초금액으로 넣었습니다. 추천 예상가를 보고 투찰가를 정해 보세요.`);
+    }
+    setApplyOpen(false); setLookupOpen(false);
+    window.setTimeout(() => document.getElementById('bidding-tools')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
   };
 
   /* ---------------------------- 계약 서명 패드 ---------------------------- */
@@ -1700,7 +1777,7 @@ export default function BiddingToolsSection({
 
                     <div className="mt-2 rounded-xl border border-[#059669]/40 bg-[#F0FDF4] p-3">
                       <p className="text-[10.5px] font-extrabold text-[#064E3B]">
-                        🎯 추천 예상가 (관리자 분석)
+                        🎯 추천 예상가 {item.unlocked ? '(자동 개방됨)' : '(계약금 입금 후 개방)'}
                       </p>
                       {item.recommendedPrice > 0 ? (
                         <>
@@ -1718,12 +1795,36 @@ export default function BiddingToolsSection({
                             </p>
                           ) : null}
                         </>
-                      ) : (
+                      ) : item.unlocked ? (
                         <p className="mt-0.5 text-[11px] font-medium leading-relaxed text-[#44403C]">
-                          아직 추천 예상가가 등록되지 않았습니다. 분석이 끝나면 적어 주신 연락처로
-                          안내드립니다.
+                          개방됐지만 이 공고는 금액 정보가 없어 자동 계산이 안 됩니다. 담당자가 분석해 연락드립니다.
                         </p>
+                      ) : (
+                        <div className="mt-1">
+                          <p className="text-[11px] font-medium leading-relaxed text-[#44403C]">
+                            계약금 {won(item.contract5)}원을 입금하셨다면 아래에서 신고해 주세요. 관리자 확인을
+                            기다리지 않고 추천 예상가가 바로 열립니다.
+                          </p>
+                          <label className="mt-2 flex items-start gap-2 text-[11px] font-semibold leading-relaxed text-[#302B26]">
+                            <input type="checkbox" checked={Boolean(lookupDeclareAgree[item.ref])}
+                              onChange={(e) => setLookupDeclareAgree((prev) => ({ ...prev, [item.ref]: e.target.checked }))}
+                              className="mt-0.5 h-4 w-4 shrink-0 accent-[#059669]" />
+                            <span>계약금 {won(item.contract5)}원을 입금자명 {item.company}(입찰계약금)으로 입금 완료했습니다. 허위 신고 시 자동 개방이 취소되고 입찰 참여가 제한될 수 있음을 확인합니다.</span>
+                          </label>
+                          <button type="button" disabled={!lookupDeclareAgree[item.ref] || lookupDeclareBusy === item.ref}
+                            onClick={() => void submitLookupDeclare(item)}
+                            className="mt-2 min-h-[42px] w-full rounded-xl bg-[#059669] px-3 py-2 text-xs font-extrabold text-white disabled:opacity-50">
+                            {lookupDeclareBusy === item.ref ? '여는 중…' : '입금 완료했어요 — 추천 예상가 바로 열기'}
+                          </button>
+                          {lookupDeclareError ? <p className="mt-1.5 text-[11px] font-bold text-[#9F1239]">{lookupDeclareError}</p> : null}
+                        </div>
                       )}
+                      {item.unlocked && item.recommendedPrice > 0 && (item.estimatedPrice || 0) > 0 ? (
+                        <button type="button" onClick={() => loadToCalculator(item.estimatedPrice || 0, item.noticeName)}
+                          className="mt-2 min-h-[40px] w-full rounded-xl border border-[#059669] bg-white px-3 py-2 text-xs font-extrabold text-[#064E3B]">
+                          투찰가 계산기에 넣고 투찰가 정하기
+                        </button>
+                      ) : null}
                     </div>
 
                     <p className="mt-2 rounded-lg border border-[#F59E0B]/45 bg-[#FEF3C7]/60 px-2.5 py-1.5 text-[9.5px] font-semibold leading-relaxed text-[#92400E]">
@@ -1843,14 +1944,47 @@ export default function BiddingToolsSection({
                     )}
                   </div>
                   <p className="mt-2 text-[10.5px] font-medium leading-relaxed text-[#E7E2D8]">
-                    입금이 확인되면 담당자가 적어 주신 연락처로 연락드립니다. 이 화면을 닫아도 신청 기록은
-                    남아 있습니다.
+                    입금하신 뒤 아래에서 신고하시면 담당자 확인을 기다리지 않고 추천 예상가가 바로 열려
+                    투찰가를 정하실 수 있습니다. 이 화면을 닫아도 신청 기록은 남아 있습니다.
                   </p>
                 </div>
+                {declareDone ? (
+                  <div className="mt-3 rounded-2xl border border-[#059669]/50 bg-white p-3.5">
+                    <p className="text-[12px] font-extrabold text-[#064E3B]">✅ 자동 개방됐습니다 — 추천 예상가</p>
+                    {declareDone.price > 0 ? (
+                      <>
+                        <p className="mt-1 text-2xl font-extrabold tabular-nums text-[#064E3B]">{won(declareDone.price)}원</p>
+                        {declareDone.note ? <p className="mt-1 whitespace-pre-wrap text-[11px] font-medium leading-relaxed text-[#302B26]">{declareDone.note}</p> : null}
+                        <p className="mt-1 text-[10px] font-semibold text-[#92400E]">{RECOMMEND_DISCLAIMER_LONG}</p>
+                        {declareDone.estimatedPrice > 0 ? (
+                          <button type="button" onClick={() => loadToCalculator(declareDone.estimatedPrice, applyNotice?.name)}
+                            className="mt-2 min-h-[44px] w-full rounded-xl bg-[#059669] px-3 py-2 text-sm font-extrabold text-white">
+                            투찰가 계산기에 넣고 투찰가 정하기
+                          </button>
+                        ) : null}
+                      </>
+                    ) : (
+                      <p className="mt-1 text-[11px] font-medium leading-relaxed text-[#44403C]">이 공고는 금액 정보가 없어 자동 계산이 안 됩니다. 담당자가 분석해 연락드립니다.</p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="mt-3 rounded-2xl border border-[#059669]/40 bg-white/80 p-3.5">
+                    <label className="flex items-start gap-2 text-[11.5px] font-semibold leading-relaxed text-[#1C1917]">
+                      <input type="checkbox" checked={declareAgree} onChange={(e) => setDeclareAgree(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-[#059669]" />
+                      <span>계약금 {won((applyDoneFee || applyFee).contract5)}원을 입금자명 {applyDoneCompany}(입찰계약금)으로 입금 완료했습니다. 허위 신고 시 자동 개방이 취소되고 입찰 참여가 제한될 수 있음을 확인합니다.</span>
+                    </label>
+                    <button type="button" disabled={!declareAgree || declareBusy} onClick={() => void submitDeclareDone()}
+                      className="mt-2 min-h-[46px] w-full rounded-xl bg-[#059669] px-3 py-2 text-sm font-extrabold text-white disabled:opacity-50">
+                      {declareBusy ? '여는 중…' : '입금 완료했어요 — 추천 예상가 바로 열기'}
+                    </button>
+                    {declareError ? <p className="mt-1.5 text-[11px] font-bold text-[#9F1239]">{declareError}</p> : null}
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => setApplyOpen(false)}
-                  className="mt-3 min-h-[40px] w-full rounded-xl bg-[#059669] px-3 py-2 text-xs font-bold text-white"
+                  className="mt-3 min-h-[40px] w-full rounded-xl border border-[#059669]/50 bg-white px-3 py-2 text-xs font-bold text-[#064E3B]"
                 >
                   닫기
                 </button>

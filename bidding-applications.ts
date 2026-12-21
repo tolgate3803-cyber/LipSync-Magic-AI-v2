@@ -8,7 +8,8 @@
  *   공고 미선택 신청은 기본 약정금 100,000원, 금액 정보가 없는 공고는 최소 약정금 50,000원입니다.
  *   계산 규칙은 bid-fee.ts 한 곳에 있으며 화면도 같은 함수를 씁니다.
  *   ※ 실제 PG 자동결제·자동이체가 아닙니다. 사이트는 조건 안내와 정산 기록만 담당하고,
- *     입금은 관리자가 확인해 상태를 남깁니다.
+ *     입금은 관리자가 확인해 상태를 남깁니다. 단, 신청자가 입금 완료를 신고하면(금액·입금자명·본인확인 일치)
+ *     관리자 확인 전이라도 추천 예상가가 자동 개방됩니다. 허위 신고는 관리자가 개방을 취소할 수 있습니다.
  * - 신청 목록·차단 목록은 사장님(#admin, ADMIN_PASSWORD 인증)만 읽고 고칠 수 있습니다.
  *   (GET/PATCH/DELETE /api/admin/bidding-applications, GET/POST/DELETE /api/admin/bidding-blocks)
  * - 사장님은 #admin 에서 신청 건마다 추천 예상가(원)·분석 메모를 저장할 수 있고(PATCH),
@@ -34,7 +35,7 @@ import {
   splitBidFee,
   settleBidFee,
 } from "./bid-fee";
-import { RECOMMEND_DISCLAIMER_LONG } from "./recommend";
+import { RECOMMEND_DISCLAIMER_LONG, autoFillNote, floorReferencePrice } from "./recommend";
 
 const DEFAULT_PROJECT_ID = "gen-lang-client-0252291188";
 const DEFAULT_DATABASE_ID = "ai-studio-43592f94-3fb9-49c8-9989-3d96e7fb1737";
@@ -105,6 +106,14 @@ type Application = {
   settleStatus: SettleStatus;
   /** 계약금 확인 시각 */
   depositConfirmedAt: string;
+  /** 신청자 입금 완료 신고 시각(자동 개방 근거) */
+  depositDeclaredAt: string;
+  depositDeclaredAmount: number;
+  depositDeclaredName: string;
+  /** 신고로 추천 예상가가 자동 개방된 시각 */
+  autoUnlockedAt: string;
+  /** 관리자가 허위 신고 등으로 자동 개방을 취소한 시각 */
+  unlockRevokedAt: string;
   /** 미낙찰 종료 처리 시각(예전 환불 기록 호환) */
   refundedAt: string;
   /** 잔금 95% 완납 시각 */
@@ -237,6 +246,11 @@ export function registerBiddingApplications(
         : "상담대기",
       adminMemo: typeof row?.adminMemo === "string" ? row.adminMemo : "",
       depositConfirmedAt: typeof row?.depositConfirmedAt === "string" ? row.depositConfirmedAt : "",
+      depositDeclaredAt: typeof row?.depositDeclaredAt === "string" ? row.depositDeclaredAt : "",
+      depositDeclaredAmount: Number.isFinite(Number(row?.depositDeclaredAmount)) ? Math.round(Number(row.depositDeclaredAmount)) : 0,
+      depositDeclaredName: typeof row?.depositDeclaredName === "string" ? row.depositDeclaredName : "",
+      autoUnlockedAt: typeof row?.autoUnlockedAt === "string" ? row.autoUnlockedAt : "",
+      unlockRevokedAt: typeof row?.unlockRevokedAt === "string" ? row.unlockRevokedAt : "",
       refundedAt: typeof row?.refundedAt === "string" ? row.refundedAt : "",
       settledAt: typeof row?.settledAt === "string" ? row.settledAt : "",
       blockedAt: typeof row?.blockedAt === "string" ? row.blockedAt : "",
@@ -536,6 +550,11 @@ export function registerBiddingApplications(
       balance95: fee.balance95,
       settleStatus: "참여금 안내 전",
       depositConfirmedAt: "",
+      depositDeclaredAt: "",
+      depositDeclaredAmount: 0,
+      depositDeclaredName: "",
+      autoUnlockedAt: "",
+      unlockRevokedAt: "",
       refundedAt: "",
       settledAt: "",
       blockedAt: "",
@@ -567,10 +586,6 @@ export function registerBiddingApplications(
     });
   });
 
-  // ── 신청자 본인 조회 ────────────────────────────────────────
-  // 사업자등록번호(또는 업체명) + 신청 시 적은 연락처 뒷 4자리가 모두 맞을 때만
-  // 그 신청 건의 정산 상태와 사장님이 입력한 추천 예상가·분석 메모를 돌려준다.
-  // 전체 신청 목록이나 다른 업체 정보는 절대 내려보내지 않는다.
   const lookupRecent = new Map<string, number[]>();
   const lookupTooMany = (req: Request): boolean => {
     const ip = ipOf(req);
@@ -585,6 +600,111 @@ export function registerBiddingApplications(
     if (lookupRecent.size > 2000) lookupRecent.delete(lookupRecent.keys().next().value as string);
     return false;
   };
+
+  /** 추천 예상가 개방 여부: 관리자 입금 확인 또는 입금 신고 자동 개방(취소되지 않음) */
+  const isUnlocked = (row: Application): boolean =>
+    Boolean(row.depositConfirmedAt) ||
+    row.settleStatus === "계약금 5% 확인" ||
+    row.settleStatus === "낙찰 · 잔금 95% 완납" ||
+    (Boolean(row.autoUnlockedAt) && !row.unlockRevokedAt);
+
+  /** 개방 시 보여 줄 추천 예상가: 관리자 입력값 우선, 없으면 추정가격×낙찰하한율 자동 계산 */
+  const effectiveRecommend = (row: Application): { price: number; note: string; auto: boolean } => {
+    if (row.recommendedPrice > 0) return { price: row.recommendedPrice, note: row.recommendedNote, auto: false };
+    const auto = floorReferencePrice(row.estimatedPrice);
+    if (auto > 0) return { price: auto, note: autoFillNote(row.estimatedPrice, auto), auto: true };
+    return { price: 0, note: "", auto: true };
+  };
+
+  // ── 계약금 입금 신고 → 자동 개방 ─────────────────────────────
+  // 무통장 입금은 서버가 직접 확인할 수 없으므로, 신청자가 입금 완료를 신고하면
+  // 본인확인(사업자번호/업체명+연락처 뒷4자리)·정확한 계약금 금액·입금자명(업체명 포함)이
+  // 모두 맞을 때만 관리자 확인 없이 추천 예상가를 자동 개방한다.
+  // 신고 기록은 관리자 화면에 남고, 허위 신고면 관리자가 개방을 취소할 수 있다.
+  app.post("/api/bidding/deposit-declare", async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (lookupTooMany(req)) {
+      res.status(429).json({ ok: false, error: "시도가 너무 많습니다. 10분 뒤에 다시 시도해 주세요." });
+      return;
+    }
+    await ensureLoaded();
+    if (c.enabled && !loaded) {
+      res.status(503).json({ ok: false, error: "지금 저장소 연결이 잠시 불안정합니다. 1분 뒤에 다시 시도해 주세요." });
+      return;
+    }
+    const body = req.body || {};
+    const id = clean(body.id, 40);
+    const ref = clean(body.ref, 20);
+    const bizNo = bizDigits(body.bizNo);
+    const company = clean(body.company, 80);
+    const last4 = String(body.contactLast4 ?? body.last4 ?? "").replace(/[^0-9]/g, "").slice(0, 4);
+    const amount = Math.round(Number(String(body.amount ?? "").replace(/[^0-9]/g, "")) || 0);
+    const depositorName = clean(body.depositorName, 80);
+    if (body.declared !== true) {
+      res.status(400).json({ ok: false, error: "입금 완료 신고에 동의해 주세요. 허위 신고 시 자동 개방이 취소되고 입찰 참여가 제한될 수 있습니다." });
+      return;
+    }
+    const row = items
+      .filter((it) => {
+        if (id && it.id !== id) return false;
+        if (!id && ref && !it.id.startsWith(ref)) return false;
+        if (!id && !ref) return false;
+        const bizOk = bizNo.length === 10 && it.bizNo === bizNo;
+        const nameOk = company.length >= 2 && nameKey(it.company) === nameKey(company);
+        if (!bizOk && !nameOk) return false;
+        const digits = String(it.contact || "").replace(/[^0-9]/g, "");
+        return last4.length === 4 && digits.endsWith(last4);
+      })
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))[0];
+    if (!row) {
+      res.status(404).json({ ok: false, error: "신청 내역과 본인 정보가 일치하지 않습니다. 사업자등록번호와 연락처 뒷 4자리를 확인해 주세요." });
+      return;
+    }
+    if (findBlock(row.company, row.bizNo) || row.settleStatus === "95% 미납 · 차단") {
+      res.status(403).json({ ok: false, blocked: true, error: BLOCKED_MESSAGE });
+      return;
+    }
+    if (row.unlockRevokedAt && !row.depositConfirmedAt) {
+      res.status(403).json({ ok: false, error: "자동 개방이 취소된 신청입니다. 관리자에게 연락해 주세요." });
+      return;
+    }
+    if (amount !== row.contract5) {
+      res.status(400).json({ ok: false, error: `입금 금액이 계약금 ${row.contract5.toLocaleString("ko-KR")}원과 다릅니다. 정확한 금액을 입금한 뒤 신고해 주세요.` });
+      return;
+    }
+    if (!nameKey(depositorName).includes(nameKey(row.company))) {
+      res.status(400).json({ ok: false, error: `입금자명은 업체명을 포함해 주세요. 예: ${row.company}(입찰계약금)` });
+      return;
+    }
+    const now = new Date().toISOString();
+    if (!row.depositDeclaredAt) {
+      row.depositDeclaredAt = now;
+      row.depositDeclaredAmount = amount;
+      row.depositDeclaredName = depositorName;
+    }
+    if (!row.autoUnlockedAt) row.autoUnlockedAt = now;
+    row.updatedAt = now;
+    options.event?.("bidding_deposit_declare");
+    await persist();
+    const rec = effectiveRecommend(row);
+    res.json({
+      ok: true,
+      unlocked: true,
+      ref: row.id.slice(0, 8),
+      depositDeclaredAt: row.depositDeclaredAt,
+      autoUnlockedAt: row.autoUnlockedAt,
+      estimatedPrice: row.estimatedPrice,
+      recommendedPrice: rec.price,
+      recommendedNote: rec.note,
+      recommendedAuto: rec.auto,
+      disclaimer: RECOMMEND_DISCLAIMER_LONG,
+    });
+  });
+
+  // ── 신청자 본인 조회 ────────────────────────────────────────
+  // 사업자등록번호(또는 업체명) + 신청 시 적은 연락처 뒷 4자리가 모두 맞을 때만
+  // 그 신청 건의 정산 상태와 사장님이 입력한 추천 예상가·분석 메모를 돌려준다.
+  // 전체 신청 목록이나 다른 업체 정보는 절대 내려보내지 않는다.
 
   /** 연락처는 가운데를 지워 보여 준다 (010-****-5678) */
   const maskContact = (value: string): string => {
@@ -648,7 +768,10 @@ export function registerBiddingApplications(
       ok: true,
       count: matched.length,
       disclaimer: RECOMMEND_DISCLAIMER_LONG,
-      items: matched.map((row) => ({
+      items: matched.map((row) => {
+        const unlocked = isUnlocked(row);
+        const rec = unlocked ? effectiveRecommend(row) : { price: 0, note: "", auto: true };
+        return {
         ref: row.id.slice(0, 8),
         company: row.company,
         contactMasked: maskContact(row.contact),
@@ -663,14 +786,21 @@ export function registerBiddingApplications(
         balance90: row.balance95,
         balance95: row.balance95,
         depositConfirmedAt: row.depositConfirmedAt,
+        depositDeclaredAt: row.depositDeclaredAt,
+        autoUnlockedAt: row.autoUnlockedAt,
+        unlockRevokedAt: row.unlockRevokedAt,
+        unlocked,
+        estimatedPrice: row.estimatedPrice,
         refundedAt: row.refundedAt,
         settledAt: row.settledAt,
         contractAgreedAt: row.contractAgreedAt,
         contractVersion: row.contractVersion,
-        recommendedPrice: row.recommendedPrice,
-        recommendedNote: row.recommendedNote,
+        recommendedPrice: rec.price,
+        recommendedNote: rec.note,
+        recommendedAuto: rec.auto,
         recommendedUpdatedAt: row.recommendedUpdatedAt,
-      })),
+        };
+      }),
     });
   });
 
@@ -726,6 +856,11 @@ export function registerBiddingApplications(
       row.recommendedUpdatedAt = new Date().toISOString();
       options.event?.("bidding_recommend_save");
     }
+    if (req.body?.revokeUnlock === true) {
+      row.unlockRevokedAt = new Date().toISOString();
+      row.autoUnlockedAt = "";
+    }
+    if (req.body?.revokeUnlock === false) row.unlockRevokedAt = "";
     let block: BlockedCompany | undefined;
     if (settleStatus === "95% 미납 · 차단") {
       block = blockCompany(row, clean(req.body?.reason, 200) || "낙찰 후 잔금 95% 미납");
@@ -733,7 +868,10 @@ export function registerBiddingApplications(
       const now = new Date().toISOString();
       row.settleStatus = settleStatus as SettleStatus;
       row.updatedAt = now;
-      if (settleStatus === "계약금 5% 확인" && !row.depositConfirmedAt) row.depositConfirmedAt = now;
+      if (settleStatus === "계약금 5% 확인") {
+        if (!row.depositConfirmedAt) row.depositConfirmedAt = now;
+        row.unlockRevokedAt = "";
+      }
       if (settleStatus === "미낙찰 · 계약금 환불 불가 종료" && !row.refundedAt) row.refundedAt = now; // 종료 기록(환불 아님)
       if (settleStatus === "낙찰 · 잔금 95% 완납" && !row.settledAt) row.settledAt = now;
     }
