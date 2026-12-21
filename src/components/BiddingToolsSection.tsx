@@ -16,6 +16,7 @@ import {
 import {
   RECOMMEND_DISCLAIMER_LONG,
 } from '@/recommend';
+import { ACCOUNT_HOLDER, BANK_ACCOUNT, BANK_NAME } from '../lib/excelOrder';
 import {
   AlertTriangle,
   Building2,
@@ -429,6 +430,8 @@ export default function BiddingToolsSection({
   const [applyDoneFee, setApplyDoneFee] = useState<{ feeTotal: number; contract5: number; balance95: number } | null>(
     null,
   );
+  /** 접수 완료 화면에서 입금자명 안내에 쓸 업체명(폼 초기화 전에 보관) */
+  const [applyDoneCompany, setApplyDoneCompany] = useState<string>('');
   /** 서버(환경변수)에 인증키가 연결돼 있으면 방문자는 키를 넣지 않아도 조회된다. */
   const [serverKeyReady, setServerKeyReady] = useState<boolean>(false);
   const [keyChecked, setKeyChecked] = useState<boolean>(false);
@@ -631,6 +634,7 @@ export default function BiddingToolsSection({
     setSignatureDataUrl('');
     setApplyDoneId('');
     setApplyDoneFee(null);
+    setApplyDoneCompany('');
     setApplyOpen(true);
   };
 
@@ -753,6 +757,7 @@ export default function BiddingToolsSection({
         return;
       }
       setApplyBlocked(false);
+      setApplyDoneCompany(applyForm.company.trim());
       setApplyDoneId(data.id || '접수');
       setApplyDoneFee(
         Number.isFinite(Number(data.feeTotal))
@@ -828,9 +833,22 @@ export default function BiddingToolsSection({
 
   const copyText = async (text: string) => {
     try {
-      await navigator.clipboard.writeText(text);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.top = '-1000px';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
       setCopiedKey(text);
-      window.setTimeout(() => setCopiedKey(''), 1800);
+      window.setTimeout(() => setCopiedKey((cur) => (cur === text ? '' : cur)), 2000);
     } catch {
       setCopiedKey('');
     }
@@ -1769,10 +1787,66 @@ export default function BiddingToolsSection({
                   참여 약정금{' '}
                   <strong>{won((applyDoneFee || applyFee).feeTotal)}원</strong> · 계약금 5%{' '}
                   <strong>{won((applyDoneFee || applyFee).contract5)}원</strong> / 잔금 95%{' '}
-                  <strong>{won((applyDoneFee || applyFee).balance95)}원</strong>. 담당자가 연락해 계약금 입금 방법과
-                  절차를 안내드립니다. 계약금은 소멸성이며 입찰에 떨어지더라도 입찰 참여수수료로 대체되어 환불되지
-                  않습니다. 서명이 계약 기록으로 저장되었습니다.
+                  <strong>{won((applyDoneFee || applyFee).balance95)}원</strong>. 아래 계좌로 계약금{' '}
+                  <strong>{won((applyDoneFee || applyFee).contract5)}원</strong>을 지금 입금해 주세요.
+                  계약금은 소멸성이며 입찰에 떨어지더라도 입찰 참여수수료로 대체되어 환불되지 않습니다.
+                  서명이 계약 기록으로 저장되었습니다.
                 </p>
+                <div className="mt-2 rounded-2xl border border-[#6E655D] bg-[#5F574F] p-3.5 text-[#FAF8F5]">
+                  <p className="text-[11px] font-extrabold text-[#6EE7B7]">
+                    계약금 5% 입금 계좌 · {won((applyDoneFee || applyFee).contract5)}원
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[13px] font-bold sm:text-sm">
+                      {BANK_NAME}{' '}
+                      <span className="tabular-nums tracking-tight text-[#6EE7B7]">{BANK_ACCOUNT}</span>
+                      <span className="ml-1.5 text-[11px] font-semibold text-[#E7E2D8]">
+                        예금주 {ACCOUNT_HOLDER}
+                      </span>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void copyText(BANK_ACCOUNT)}
+                      className="flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#6E655D] bg-[#302B26] px-3 py-1.5 text-[11.5px] font-extrabold text-[#FAF8F5] transition-colors hover:bg-[#3D3630]"
+                    >
+                      {copiedKey === BANK_ACCOUNT ? (
+                        <Check size={13} className="text-[#6EE7B7]" />
+                      ) : (
+                        <Copy size={13} />
+                      )}
+                      <span>{copiedKey === BANK_ACCOUNT ? '복사 완료!' : '계좌번호 복사'}</span>
+                    </button>
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#6E655D] bg-[#4A433D] px-3 py-2">
+                    <p className="text-[11px] font-medium leading-relaxed text-[#E7E2D8]">
+                      입금자명은 업체명 뒤에 <strong className="text-white">(입찰계약금)</strong>을 붙여
+                      주세요.{' '}
+                      <span className="font-extrabold text-[#6EE7B7]">
+                        {applyDoneCompany ? `${applyDoneCompany}(입찰계약금)` : '예: 오주건설(입찰계약금)'}
+                      </span>
+                    </p>
+                    {applyDoneCompany && (
+                      <button
+                        type="button"
+                        onClick={() => void copyText(`${applyDoneCompany}(입찰계약금)`)}
+                        className="flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#6E655D] bg-[#302B26] px-3 py-1.5 text-[11px] font-extrabold text-[#FAF8F5] transition-colors hover:bg-[#3D3630]"
+                      >
+                        {copiedKey === `${applyDoneCompany}(입찰계약금)` ? (
+                          <Check size={13} className="text-[#6EE7B7]" />
+                        ) : (
+                          <Copy size={13} />
+                        )}
+                        <span>
+                          {copiedKey === `${applyDoneCompany}(입찰계약금)` ? '복사 완료!' : '입금자명 복사'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                  <p className="mt-2 text-[10.5px] font-medium leading-relaxed text-[#E7E2D8]">
+                    입금이 확인되면 담당자가 적어 주신 연락처로 연락드립니다. 이 화면을 닫아도 신청 기록은
+                    남아 있습니다.
+                  </p>
+                </div>
                 <button
                   type="button"
                   onClick={() => setApplyOpen(false)}
@@ -1878,8 +1952,8 @@ export default function BiddingToolsSection({
                     </ol>
                   </div>
                   <p className="mt-2 rounded-lg border border-[#D8CFC0] bg-[#FAF8F5] px-2 py-1.5 text-[9.5px] font-medium leading-relaxed text-[#5B554C]">
-                    ※ 이 사이트는 자동 결제·자동 이체를 하지 않습니다. 접수 후 담당자가 입금 방법을 안내하고,
-                    계약금·완납·미납 차단은 관리자 화면에서 확인해 기록합니다.
+                    ※ 이 사이트는 자동 결제·자동 이체를 하지 않습니다. 신청을 접수하면 완료 화면에 계약금
+                    입금 계좌가 바로 표시되며, 계약금·완납·미납 차단은 관리자 화면에서 확인해 기록합니다.
                   </p>
                 </div>
 
