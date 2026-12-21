@@ -7002,9 +7002,9 @@ export default function App() {
         </div>
         <div className="text-[10px] text-[#302B26] font-medium">© 2026 건축도면 자동설계 (SMART BLUEPRINT ESTIMATE). All rights reserved.</div>
         <div className="text-[11px] font-bold text-[#064E3B] flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5">
-          <span className="text-[#302B26]">상호 오주소프트 · 문의전화 :</span>
+          <span className="text-[#302B26]">오주소프트 :</span>
           <a href="tel:1811-1992" className="underline hover:text-[#059669] transition-colors">1811-1992</a>
-          <span className="text-[#302B26]">·</span>
+          <span className="text-[#302B26]">/</span>
           <a href="tel:010-2459-9811" className="underline hover:text-[#059669] transition-colors">010-2459-9811</a>
         </div>
         <div className="text-[10px] text-[#5F574F] font-medium text-center leading-relaxed break-keep px-2">
