@@ -28,10 +28,14 @@ export const BID_FEE_MAX = 1000000;
 /** 공고를 선택하지 않고 신청할 때의 기본 약정금(원) */
 export const BID_FEE_DEFAULT = 100000;
 /** 신청 계약서 버전(서명 기록과 함께 저장) */
-export const BID_CONTRACT_VERSION = "2026-12-21-v1";
+export const BID_CONTRACT_VERSION = "2026-12-21-v2";
 /** 계약서 핵심 문구 */
 export const BID_CONTRACT_NON_REFUNDABLE_TEXT =
   "계약금은 소멸성이며 입찰에 떨어지더라도 입찰 참여수수료로 대체됩니다. 미낙찰·취소 등 어떠한 경우에도 계약금은 환불되지 않으며, 낙찰 시에도 반환되거나 잔금에서 차감되지 않습니다.";
+
+/** 계약서 추천 예상가 면책 문구 */
+export const BID_CONTRACT_RECOMMEND_TEXT =
+  "*추천 예상가는 참고용 분석치이며 낙찰을 보장하지 않습니다. 예상가로 투찰해도 미낙찰될 수 있고, 미낙찰은 계약금 환불 사유가 되지 않습니다.";
 
 /** 참여금 표시에 함께 쓰는 안내 문구 */
 export const BID_FEE_RULE_TEXT = "추정가격의 0.1% (최소 5만 원 ~ 최대 100만 원)";

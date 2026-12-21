@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BID_CONTRACT_NON_REFUNDABLE_TEXT,
+  BID_CONTRACT_RECOMMEND_TEXT,
   BID_CONTRACT_VERSION,
   BID_FEE_DEFAULT,
   BID_FEE_MAX,
@@ -1827,7 +1828,7 @@ export default function BiddingToolsSection({
                       ) : null}
                     </div>
 
-                    <p className="mt-2 rounded-lg border border-[#F59E0B]/45 bg-[#FEF3C7]/60 px-2.5 py-1.5 text-[9.5px] font-semibold leading-relaxed text-[#92400E]">
+                    <p className="mt-2 rounded-xl border-2 border-[#F59E0B] bg-[#FEF3C7] px-3 py-2.5 text-[13px] font-extrabold leading-relaxed text-[#92400E]">
                       {lookupDisclaimer}
                     </p>
                   </div>
@@ -1955,7 +1956,7 @@ export default function BiddingToolsSection({
                       <>
                         <p className="mt-1 text-2xl font-extrabold tabular-nums text-[#064E3B]">{won(declareDone.price)}원</p>
                         {declareDone.note ? <p className="mt-1 whitespace-pre-wrap text-[11px] font-medium leading-relaxed text-[#302B26]">{declareDone.note}</p> : null}
-                        <p className="mt-1 text-[10px] font-semibold text-[#92400E]">{RECOMMEND_DISCLAIMER_LONG}</p>
+                        <p className="mt-2 rounded-xl border-2 border-[#F59E0B] bg-[#FEF3C7] px-3 py-2.5 text-[13px] font-extrabold leading-relaxed text-[#92400E]">{RECOMMEND_DISCLAIMER_LONG}</p>
                         {declareDone.estimatedPrice > 0 ? (
                           <button type="button" onClick={() => loadToCalculator(declareDone.estimatedPrice, applyNotice?.name)}
                             className="mt-2 min-h-[44px] w-full rounded-xl bg-[#059669] px-3 py-2 text-sm font-extrabold text-white">
@@ -2078,6 +2079,9 @@ export default function BiddingToolsSection({
                       <li>
                         <strong className="text-[#9F1239]">{BID_CONTRACT_NON_REFUNDABLE_TEXT}</strong>
                       </li>
+                      <li>
+                        <strong className="text-[#9F1239]">{BID_CONTRACT_RECOMMEND_TEXT}</strong>
+                      </li>
                       <li>낙찰 후 잔금 95%를 입금하지 않으면 입찰 참여 권한이 영구 제한될 수 있습니다.</li>
                       <li>
                         아래 서명은 이 계약서에 동의한다는 전자서명이며, 신청 기록과 함께 저장됩니다. 서명자는
@@ -2115,7 +2119,7 @@ export default function BiddingToolsSection({
                       className="mt-0.5 h-4 w-4 shrink-0 accent-[#BE123C]"
                     />
                     <span className="text-[10.5px] font-bold leading-relaxed text-[#9F1239]">
-                      위 계약서를 읽었고, 계약금은 소멸성이며 입찰에 떨어지더라도 입찰 참여수수료로 대체되어 환불되지 않는다는 점과 미납 시 이용 제한에 동의합니다. (필수)
+                      위 계약서를 읽었고, 계약금은 소멸성이며 입찰에 떨어지더라도 입찰 참여수수료로 대체되어 환불되지 않는다는 점, 추천 예상가는 참고용이며 낙찰을 보장하지 않고 미낙찰은 환불 사유가 되지 않는다는 점과 미납 시 이용 제한에 동의합니다. (필수)
                     </span>
                   </label>
                 </div>
