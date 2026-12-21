@@ -2,25 +2,36 @@
  * 입찰 참여금(약정금) 자동 계산 규칙 — 화면(src/components/BiddingToolsSection.tsx)과
  * 서버(bidding-applications.ts)가 같은 규칙을 쓰도록 한 곳에 모았습니다.
  *
- * 규칙(사장님 확정):
+ * 규칙(사장님 확정, 2026-12-21):
  *  - 기준: 공고의 추정가격 × 0.1%
  *  - 단위: 1,000원 단위 반올림
  *  - 상·하한: 최소 50,000원 ~ 최대 1,000,000원
- *  - 예치금 10%(Math.round(fee × 0.1)) + 잔금 90%(fee − 예치금)
+ *  - 계약금 5%(Math.round(fee × 0.05), 소멸성·환불 불가) + 낙찰 시 잔금 95%(fee − 계약금)
+ *  - 계약금은 소멸성이며 낙찰 시에도 입찰 참여수수료로 대체됩니다.
+ *    즉 미낙찰 시에도 환불되지 않고, 낙찰 시에도 반환되거나 잔금에서 차감되지 않습니다.
  *  - 공고를 고르지 않고 신청하면 기본 약정금 100,000원,
  *    공고는 골랐지만 금액 정보가 전혀 없으면 최소 약정금 50,000원
  *
- * 이 사이트는 금액을 안내·기록만 하고 실제 결제·이체·환불은 하지 않습니다.
+ * 이 사이트는 금액을 안내·기록만 하고 실제 결제·이체는 하지 않습니다.
  */
 
 /** 추정가격 대비 참여금 비율 (0.1%) */
 export const BID_FEE_RATE = 0.001;
+/** 계약금 비율 (5%, 소멸성·환불 불가) */
+export const BID_CONTRACT_RATE = 0.05;
+/** 낙찰 시 잔금 비율 (95%) */
+export const BID_BALANCE_RATE = 0.95;
 /** 최소 약정금(원) */
 export const BID_FEE_MIN = 50000;
 /** 최대 약정금(원) */
 export const BID_FEE_MAX = 1000000;
 /** 공고를 선택하지 않고 신청할 때의 기본 약정금(원) */
 export const BID_FEE_DEFAULT = 100000;
+/** 신청 계약서 버전(서명 기록과 함께 저장) */
+export const BID_CONTRACT_VERSION = "2026-12-21-v1";
+/** 계약서 핵심 문구 */
+export const BID_CONTRACT_NON_REFUNDABLE_TEXT =
+  "계약금은 소멸성이며 낙찰 시에도 입찰 참여수수료로 대체됩니다. 미낙찰·취소 등 어떠한 경우에도 계약금은 환불되지 않으며, 낙찰 시에도 반환되거나 잔금에서 차감되지 않습니다.";
 
 /** 참여금 표시에 함께 쓰는 안내 문구 */
 export const BID_FEE_RULE_TEXT = "추정가격의 0.1% (최소 5만 원 ~ 최대 100만 원)";
@@ -30,17 +41,22 @@ export type BidFee = {
   estimatedPrice: number;
   /** 참여 약정금(원) */
   feeTotal: number;
-  /** 예치금 10%(원) */
+  /** 계약금 5%(원, 소멸성·환불 불가) */
+  contract5: number;
+  /** 낙찰 시 잔금 95%(원) */
+  balance95: number;
+  /** @deprecated 예전 필드명 호환용 — contract5와 같은 값 */
   deposit10: number;
-  /** 잔금 90%(원) */
+  /** @deprecated 예전 필드명 호환용 — balance95와 같은 값 */
   balance90: number;
 };
 
-/** 약정금을 예치금 10% · 잔금 90%로 나눈다. */
-export function splitBidFee(feeTotal: number): { feeTotal: number; deposit10: number; balance90: number } {
+/** 약정금을 계약금 5%(소멸성·환불 불가) · 잔금 95%로 나눈다. */
+export function splitBidFee(feeTotal: number): Omit<BidFee, "estimatedPrice"> {
   const total = Math.max(0, Math.round(Number.isFinite(feeTotal) ? feeTotal : 0));
-  const deposit10 = Math.round(total * 0.1);
-  return { feeTotal: total, deposit10, balance90: total - deposit10 };
+  const contract5 = Math.round(total * BID_CONTRACT_RATE);
+  const balance95 = total - contract5;
+  return { feeTotal: total, contract5, balance95, deposit10: contract5, balance90: balance95 };
 }
 
 /** 추정가격 → 약정금(0.1%, 천 원 단위 반올림, 5만~100만 원). 금액이 없으면 최소 약정금. */

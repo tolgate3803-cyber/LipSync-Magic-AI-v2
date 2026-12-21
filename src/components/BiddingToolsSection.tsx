@@ -5,6 +5,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BID_CONTRACT_NON_REFUNDABLE_TEXT,
+  BID_CONTRACT_VERSION,
   BID_FEE_DEFAULT,
   BID_FEE_MAX,
   BID_FEE_MIN,
@@ -28,7 +30,6 @@ import {
   Info,
   Layers,
   Loader2,
-  MessageSquare,
   RefreshCw,
   ScanLine,
   Search,
@@ -76,21 +77,6 @@ const DATA_KEY_STORAGE = 'sb_data_go_kr_service_key';
  * 참여 약정금은 공고의 추정가격에서 자동 계산합니다(0.1%, 천 원 단위, 5만~100만 원).
  * 규칙은 bid-fee.ts 한 곳에 있고 화면·서버가 함께 씁니다.
  */
-
-/** 미낙찰 시 보관금 10% 환불 요청 안내(문자 수신 번호) */
-const REFUND_PHONE = '010-2459-9811';
-const REFUND_SMS_BODY =
-  '[입찰 참여금 10% 환불 요청]\n' +
-  '업체명: \n' +
-  '담당자명: \n' +
-  '환불받을 은행: \n' +
-  '계좌번호: \n' +
-  '연락처: \n';
-const REFUND_GUIDE =
-  `미낙찰 시 보관금(10%) 환불 요청 방법: ${REFUND_PHONE}로 [입찰 참여 업체명 / 담당자명 / 환불받으실 은행·계좌번호]를 문자로 보내 주시면 확인 후 입금 환불 처리해 드립니다.`;
-const REFUND_SMS_HREF = `sms:${REFUND_PHONE.replace(/[^0-9+]/g, '')}?body=${encodeURIComponent(
-  REFUND_SMS_BODY,
-)}`;
 
 /** 사업자등록번호를 123-45-67890 모양으로 보여 준다(저장은 숫자만). */
 const formatBizNo = (value: string) => {
@@ -345,8 +331,8 @@ const NoticeFeeLine = ({ price }: { price: number }) => {
     <p className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-lg border border-[#059669]/30 bg-[#D1FAE5]/60 px-2.5 py-1.5 text-[10px] font-bold tabular-nums text-[#064E3B]">
       <Wallet size={11} className="shrink-0" />
       <span>
-        예상 참여금 약정 <strong>{won(fee.feeTotal)}원</strong> · 예치금 10%{' '}
-        <strong>{won(fee.deposit10)}원</strong>
+        예상 참여금 약정 <strong>{won(fee.feeTotal)}원</strong> · 계약금 5%{' '}
+        <strong>{won(fee.contract5)}원</strong>
       </span>
       <span className="font-medium text-[#047857]">
         {fee.estimatedPrice > 0
@@ -368,8 +354,10 @@ type LookupItem = {
   status: string;
   settleStatus: string;
   feeTotal: number;
-  deposit10: number;
-  balance90: number;
+  contract5: number;
+  balance95: number;
+  contractAgreedAt?: string;
+  contractVersion?: string;
   depositConfirmedAt: string;
   refundedAt: string;
   settledAt: string;
@@ -381,13 +369,13 @@ type LookupItem = {
 /** 정산 상태 색상 */
 const settleToneClass = (status: string) => {
   switch (status) {
-    case '예치금 10% 확인':
+    case '계약금 5% 확인':
       return 'border-[#059669]/40 bg-[#D1FAE5] text-[#064E3B]';
-    case '미낙찰 · 환불 완료':
+    case '미낙찰 · 계약금 환불 불가 종료':
       return 'border-[#2563EB]/30 bg-[#DBEAFE] text-[#1E3A8A]';
-    case '낙찰 · 잔금 90% 완납':
+    case '낙찰 · 잔금 95% 완납':
       return 'border-[#7C3AED]/30 bg-[#EDE9FE] text-[#4C1D95]';
-    case '90% 미납 · 차단':
+    case '95% 미납 · 차단':
       return 'border-[#BE123C]/40 bg-[#FECDD3] text-[#9F1239]';
     default:
       return 'border-[#D8CFC0] bg-[#F3EEE3] text-[#5B554C]';
@@ -430,13 +418,15 @@ export default function BiddingToolsSection({
     memo: '',
   });
   const [applyAgreed, setApplyAgreed] = useState<boolean>(false);
-  const [copiedRefund, setCopiedRefund] = useState<boolean>(false);
+  const [signatureDataUrl, setSignatureDataUrl] = useState<string>('');
+  const signatureCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const signatureDrawingRef = useRef<boolean>(false);
   const [applyBusy, setApplyBusy] = useState<boolean>(false);
   const [applyError, setApplyError] = useState<string>('');
   const [applyBlocked, setApplyBlocked] = useState<boolean>(false);
   const [applyDoneId, setApplyDoneId] = useState<string>('');
   /** 접수 응답으로 돌려받은 확정 참여금(없으면 미리 계산값) */
-  const [applyDoneFee, setApplyDoneFee] = useState<{ feeTotal: number; deposit10: number; balance90: number } | null>(
+  const [applyDoneFee, setApplyDoneFee] = useState<{ feeTotal: number; contract5: number; balance95: number } | null>(
     null,
   );
   /** 서버(환경변수)에 인증키가 연결돼 있으면 방문자는 키를 넣지 않아도 조회된다. */
@@ -638,6 +628,7 @@ export default function BiddingToolsSection({
     setApplyError('');
     setApplyBlocked(false);
     setApplyAgreed(false);
+    setSignatureDataUrl('');
     setApplyDoneId('');
     setApplyDoneFee(null);
     setApplyOpen(true);
@@ -701,14 +692,14 @@ export default function BiddingToolsSection({
     }
   };
 
-  /** 선택한 공고의 추정가격으로 자동 계산한 참여금(예치금 10% · 잔금 90%) */
+  /** 선택한 공고의 추정가격으로 자동 계산한 참여금(계약금 5% 소멸성·환불 불가 · 잔금 95%) */
   const applyFee = useMemo(
     () => resolveBidFee(applyNotice ? applyNotice.price : null),
     [applyNotice],
   );
   const BID_FEE_TOTAL = applyFee.feeTotal;
-  const BID_FEE_DEPOSIT = applyFee.deposit10;
-  const BID_FEE_BALANCE = applyFee.balance90;
+  const BID_FEE_DEPOSIT = applyFee.contract5;
+  const BID_FEE_BALANCE = applyFee.balance95;
 
   const applyBizDigits = applyForm.bizNo.replace(/[^0-9]/g, '');
   const applyReady =
@@ -716,14 +707,15 @@ export default function BiddingToolsSection({
     applyBizDigits.length === 10 &&
     applyForm.manager.trim().length >= 2 &&
     applyForm.contact.replace(/[^0-9]/g, '').length >= 7 &&
-    applyAgreed;
+    applyAgreed &&
+    signatureDataUrl.length > 0;
 
   const submitApply = async () => {
     if (applyBusy) return;
     setApplyError('');
     if (!applyReady) {
       setApplyError(
-        '회사명·사업자등록번호(10자리)·담당자명·연락처를 적고, 참여금·미납 시 이용 제한 안내에 동의해 주세요.',
+        '회사명·사업자등록번호(10자리)·담당자명·연락처를 적고, 계약서에 동의한 뒤 서명해 주세요. 계약금은 소멸성이며 낙찰 시에도 입찰 참여수수료로 대체되어 환불되지 않습니다.',
       );
       return;
     }
@@ -740,6 +732,10 @@ export default function BiddingToolsSection({
           estimatedPrice: applyFee.estimatedPrice,
           noticeName: applyNotice?.name || '',
           noticeNo: applyNotice?.no || '',
+          contractAgreed: applyAgreed,
+          contractVersion: BID_CONTRACT_VERSION,
+          signerName: applyForm.manager.trim(),
+          signatureDataUrl,
         }),
       });
       const data = (await response.json().catch(() => ({}))) as {
@@ -748,8 +744,8 @@ export default function BiddingToolsSection({
         error?: string;
         blocked?: boolean;
         feeTotal?: number;
-        deposit10?: number;
-        balance90?: number;
+        contract5?: number;
+        balance95?: number;
       };
       if (!response.ok || !data?.ok) {
         setApplyBlocked(Boolean(data?.blocked));
@@ -762,15 +758,16 @@ export default function BiddingToolsSection({
         Number.isFinite(Number(data.feeTotal))
           ? {
               feeTotal: Number(data.feeTotal),
-              deposit10: Number(data.deposit10) || Math.round(Number(data.feeTotal) * 0.1),
-              balance90:
-                Number(data.balance90) ||
-                Number(data.feeTotal) - Math.round(Number(data.feeTotal) * 0.1),
+              contract5: Number(data.contract5) || Math.round(Number(data.feeTotal) * 0.05),
+              balance95:
+                Number(data.balance95) ||
+                Number(data.feeTotal) - Math.round(Number(data.feeTotal) * 0.05),
             }
-          : { feeTotal: applyFee.feeTotal, deposit10: applyFee.deposit10, balance90: applyFee.balance90 },
+          : { feeTotal: applyFee.feeTotal, contract5: applyFee.contract5, balance95: applyFee.balance95 },
       );
       setApplyForm({ company: '', bizNo: '', manager: '', contact: '', license: '', memo: '' });
       setApplyAgreed(false);
+      setSignatureDataUrl('');
     } catch {
       setApplyError('서버에 연결하지 못했습니다. 네트워크 상태를 확인해 주세요.');
     } finally {
@@ -778,14 +775,55 @@ export default function BiddingToolsSection({
     }
   };
 
-  const copyRefundGuide = async () => {
-    try {
-      await navigator.clipboard.writeText(REFUND_GUIDE);
-      setCopiedRefund(true);
-      window.setTimeout(() => setCopiedRefund(false), 1800);
-    } catch {
-      setCopiedRefund(false);
-    }
+  /* ---------------------------- 계약 서명 패드 ---------------------------- */
+  const signaturePoint = (event: any) => {
+    const canvas = signatureCanvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((event.clientX - rect.left) / rect.width) * canvas.width,
+      y: ((event.clientY - rect.top) / rect.height) * canvas.height,
+    };
+  };
+  const startSignature = (event: any) => {
+    const canvas = signatureCanvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    event.preventDefault();
+    canvas.setPointerCapture?.(event.pointerId);
+    ctx.strokeStyle = '#1C1917';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const point = signaturePoint(event);
+    ctx.beginPath();
+    ctx.moveTo(point.x, point.y);
+    ctx.lineTo(point.x + 0.1, point.y + 0.1);
+    ctx.stroke();
+    signatureDrawingRef.current = true;
+  };
+  const moveSignature = (event: any) => {
+    const canvas = signatureCanvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx || !signatureDrawingRef.current) return;
+    event.preventDefault();
+    const point = signaturePoint(event);
+    ctx.lineTo(point.x, point.y);
+    ctx.stroke();
+  };
+  const finishSignature = () => {
+    const canvas = signatureCanvasRef.current;
+    if (!canvas || !signatureDrawingRef.current) return;
+    signatureDrawingRef.current = false;
+    setSignatureDataUrl(canvas.toDataURL('image/png'));
+    setApplyError('');
+  };
+  const clearSignature = () => {
+    const canvas = signatureCanvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (canvas && ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+    signatureDrawingRef.current = false;
+    setSignatureDataUrl('');
   };
 
   const copyText = async (text: string) => {
@@ -1475,7 +1513,7 @@ export default function BiddingToolsSection({
           내 신청 · 추천 예상가 조회
         </button>
         <p className="mt-1.5 text-[10px] font-medium leading-relaxed text-[#44403C]">
-          참여금 = 공고 {BID_FEE_RULE_TEXT} · 예치금 10% + 낙찰 시 잔금 90%. 공고를 고르지 않고 신청하면 기본
+          참여금 = 공고 {BID_FEE_RULE_TEXT} · 계약금 5%(소멸성·환불 불가) + 낙찰 시 잔금 95%. 계약금은 소멸성이며 낙찰 시에도 입찰 참여수수료로 대체됩니다. 공고를 고르지 않고 신청하면 기본
           약정금 {won(BID_FEE_DEFAULT)}원 기준입니다.
         </p>
       </div>
@@ -1617,24 +1655,24 @@ export default function BiddingToolsSection({
                         <p className="text-[11px] font-extrabold tabular-nums">{won(item.feeTotal)}원</p>
                       </div>
                       <div className="rounded-lg border border-[#059669]/30 bg-[#D1FAE5]/60 px-1 py-1.5">
-                        <p className="text-[9px] font-bold text-[#064E3B]">예치금 10%</p>
+                        <p className="text-[9px] font-bold text-[#064E3B]">계약금 5%</p>
                         <p className="text-[11px] font-extrabold tabular-nums text-[#064E3B]">
-                          {won(item.deposit10)}원
+                          {won(item.contract5)}원
                         </p>
                       </div>
                       <div className="rounded-lg border border-[#EFE8DA] bg-[#FBFAF7] px-1 py-1.5">
-                        <p className="text-[9px] font-bold text-[#6B6459]">잔금 90%</p>
-                        <p className="text-[11px] font-extrabold tabular-nums">{won(item.balance90)}원</p>
+                        <p className="text-[9px] font-bold text-[#6B6459]">잔금 95%</p>
+                        <p className="text-[11px] font-extrabold tabular-nums">{won(item.balance95)}원</p>
                       </div>
                     </div>
 
                     {item.depositConfirmedAt || item.refundedAt || item.settledAt ? (
                       <p className="mt-1.5 text-[9.5px] font-medium text-[#6B6459]">
                         {item.depositConfirmedAt
-                          ? `예치금 확인 ${new Date(item.depositConfirmedAt).toLocaleDateString('ko-KR')}`
+                          ? `계약금 확인 ${new Date(item.depositConfirmedAt).toLocaleDateString('ko-KR')}`
                           : ''}
                         {item.refundedAt
-                          ? ` · 환불 ${new Date(item.refundedAt).toLocaleDateString('ko-KR')}`
+                          ? ` · 미낙찰 종료 ${new Date(item.refundedAt).toLocaleDateString('ko-KR')}`
                           : ''}
                         {item.settledAt
                           ? ` · 완납 ${new Date(item.settledAt).toLocaleDateString('ko-KR')}`
@@ -1729,10 +1767,11 @@ export default function BiddingToolsSection({
                 </p>
                 <p className="mt-2 rounded-xl border border-[#059669]/30 bg-white/70 px-2.5 py-2 text-[10.5px] font-medium leading-relaxed text-[#064E3B]">
                   참여 약정금{' '}
-                  <strong>{won((applyDoneFee || applyFee).feeTotal)}원</strong> · 예치금 10%{' '}
-                  <strong>{won((applyDoneFee || applyFee).deposit10)}원</strong> / 잔금 90%{' '}
-                  <strong>{won((applyDoneFee || applyFee).balance90)}원</strong>. 담당자가 연락해 예치금 입금 방법과
-                  절차를 안내드립니다.
+                  <strong>{won((applyDoneFee || applyFee).feeTotal)}원</strong> · 계약금 5%{' '}
+                  <strong>{won((applyDoneFee || applyFee).contract5)}원</strong> / 잔금 95%{' '}
+                  <strong>{won((applyDoneFee || applyFee).balance95)}원</strong>. 담당자가 연락해 계약금 입금 방법과
+                  절차를 안내드립니다. 계약금은 소멸성이며 낙찰 시에도 입찰 참여수수료로 대체되어 환불되지
+                  않습니다. 서명이 계약 기록으로 저장되었습니다.
                 </p>
                 <button
                   type="button"
@@ -1769,7 +1808,7 @@ export default function BiddingToolsSection({
                 <div className="rounded-2xl border border-[#D8CFC0] bg-[#EFE9DC] p-3.5">
                   <div className="flex items-center gap-1.5">
                     <Wallet size={14} className="text-[#064E3B]" />
-                    <p className="text-[11.5px] font-extrabold text-[#1C1917]">입찰 참여금(예치금 10% · 잔금 90%)</p>
+                    <p className="text-[11.5px] font-extrabold text-[#1C1917]">입찰 참여금(계약금 5% 소멸성·환불 불가 · 잔금 95%)</p>
                   </div>
                   <p className="mt-1 text-[10px] font-medium leading-relaxed text-[#44403C]">
                     {applyFee.estimatedPrice > 0 ? (
@@ -1793,67 +1832,54 @@ export default function BiddingToolsSection({
                       </p>
                     </div>
                     <div className="rounded-xl border border-[#059669]/40 bg-[#D1FAE5] px-1.5 py-2">
-                      <p className="text-[9.5px] font-bold text-[#064E3B]">예치금 10%</p>
+                      <p className="text-[9.5px] font-bold text-[#064E3B]">계약금 5%</p>
                       <p className="mt-0.5 text-[12px] font-extrabold tabular-nums text-[#064E3B]">
-                        {won(applyFee.deposit10)}원
+                        {won(applyFee.contract5)}원
                       </p>
                     </div>
                     <div className="rounded-xl border border-[#D8CFC0] bg-white px-1.5 py-2">
-                      <p className="text-[9.5px] font-bold text-[#44403C]">잔금 90%</p>
+                      <p className="text-[9.5px] font-bold text-[#44403C]">잔금 95%</p>
                       <p className="mt-0.5 text-[12px] font-extrabold tabular-nums text-[#1C1917]">
-                        {won(applyFee.balance90)}원
+                        {won(applyFee.balance95)}원
                       </p>
                     </div>
                   </div>
                   <ul className="mt-2 flex flex-col gap-1.5 text-[10.5px] font-medium leading-relaxed text-[#302B26]">
                     <li>
-                      <strong className="text-[#064E3B]">① 입찰 시작 전</strong> — 예치금 10%{' '}
-                      <strong className="text-[#064E3B]">{won(BID_FEE_DEPOSIT)}원</strong> 보관금 예치
+                      <strong className="text-[#064E3B]">① 계약 체결·입찰 시작 전</strong> — 계약금 5%{' '}
+                      <strong className="text-[#064E3B]">{won(BID_FEE_DEPOSIT)}원</strong> 입금 (소멸성·환불 불가)
                     </li>
                     <li>
-                      <strong className="text-[#064E3B]">② 미낙찰(입찰 실패) 시</strong> — 보관금 10%{' '}
-                      <strong className="text-[#064E3B]">원클릭 환불 신청·반환 처리</strong>
+                      <strong className="text-[#064E3B]">② 미낙찰(입찰 실패) 시</strong> — 계약금은{' '}
+                      <strong className="text-[#064E3B]">환불되지 않으며</strong> 잔금도 없습니다
                     </li>
                     <li>
-                      <strong className="text-[#064E3B]">③ 낙찰(당첨) 시</strong> — 잔금 90%{' '}
-                      <strong className="text-[#064E3B]">{won(BID_FEE_BALANCE)}원</strong> 입금 완료 후 입찰 참여·자문 권리 확정
+                      <strong className="text-[#064E3B]">③ 낙찰(당첨) 시</strong> — 계약금은 입찰 참여수수료로
+                      대체되고, 잔금 95%{' '}
+                      <strong className="text-[#064E3B]">{won(BID_FEE_BALANCE)}원</strong>을 별도로 입금합니다
                     </li>
                   </ul>
-                  <div className="mt-2 rounded-xl border border-[#059669]/40 bg-white p-2.5">
-                    <p className="flex items-center gap-1 text-[10.5px] font-extrabold text-[#064E3B]">
-                      <MessageSquare size={12} /> 미낙찰 시 보관금(10%) 환불 요청 방법
-                    </p>
-                    <p className="mt-1 text-[10.5px] font-medium leading-relaxed text-[#302B26]">
-                      <a
-                        href={`tel:${REFUND_PHONE.replace(/[^0-9+]/g, '')}`}
-                        className="font-extrabold text-[#064E3B] underline underline-offset-2"
-                      >
-                        {REFUND_PHONE}
-                      </a>
-                      로 [입찰 참여 업체명 / 담당자명 / 환불받으실 은행·계좌번호]를 문자로 보내 주시면 확인 후
-                      입금 환불 처리해 드립니다.
-                    </p>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      <a
-                        href={REFUND_SMS_HREF}
-                        className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-[#059669] px-2.5 py-1.5 text-[10.5px] font-bold text-white hover:bg-[#047857]"
-                      >
-                        <MessageSquare size={12} />
-                        문자로 환불 요청
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => void copyRefundGuide()}
-                        className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#059669]/40 bg-[#D1FAE5] px-2.5 py-1.5 text-[10.5px] font-bold text-[#064E3B] hover:bg-[#A7F3D0]"
-                      >
-                        {copiedRefund ? <Check size={12} /> : <Copy size={12} />}
-                        {copiedRefund ? '복사됨' : '안내 문구 복사'}
-                      </button>
-                    </div>
+                  <div className="mt-2 rounded-xl border-2 border-[#BE123C]/50 bg-white p-3">
+                    <p className="text-[11px] font-extrabold text-[#9F1239]">📄 계약서 — 꼭 읽어 주세요</p>
+                    <ol className="mt-1.5 list-decimal space-y-1 pl-4 text-[10.5px] font-medium leading-relaxed text-[#302B26]">
+                      <li>
+                        참여 약정금은 <strong>{won(BID_FEE_TOTAL)}원</strong>이며, 계약금 5%{' '}
+                        <strong>{won(BID_FEE_DEPOSIT)}원</strong>을 먼저 입금하고 낙찰 시 잔금 95%{' '}
+                        <strong>{won(BID_FEE_BALANCE)}원</strong>을 입금합니다.
+                      </li>
+                      <li>
+                        <strong className="text-[#9F1239]">{BID_CONTRACT_NON_REFUNDABLE_TEXT}</strong>
+                      </li>
+                      <li>낙찰 후 잔금 95%를 입금하지 않으면 입찰 참여 권한이 영구 제한될 수 있습니다.</li>
+                      <li>
+                        아래 서명은 이 계약서에 동의한다는 전자서명이며, 신청 기록과 함께 저장됩니다. 서명자는
+                        업체를 대표하거나 신청 권한이 있는 담당자여야 합니다.
+                      </li>
+                    </ol>
                   </div>
                   <p className="mt-2 rounded-lg border border-[#D8CFC0] bg-[#FAF8F5] px-2 py-1.5 text-[9.5px] font-medium leading-relaxed text-[#5B554C]">
-                    ※ 이 사이트는 자동 결제·자동 이체·자동 환불을 하지 않습니다. 접수 후 담당자가 입금 방법을
-                    안내하고, 예치·환불·완납·미납 차단은 관리자 화면에서 확인해 기록합니다.
+                    ※ 이 사이트는 자동 결제·자동 이체를 하지 않습니다. 접수 후 담당자가 입금 방법을 안내하고,
+                    계약금·완납·미납 차단은 관리자 화면에서 확인해 기록합니다.
                   </p>
                 </div>
 
@@ -1864,7 +1890,7 @@ export default function BiddingToolsSection({
                     <div className="min-w-0">
                       <p className="text-[11.5px] font-extrabold text-[#9F1239]">⚠️ 미납 시 이용 제한 안내</p>
                       <p className="mt-1 text-[10.5px] font-medium leading-relaxed text-[#9F1239]">
-                        낙찰 후 나머지 90%({won(BID_FEE_BALANCE)}원)를 입금하지 않을 경우, 본 사이트의 해당 입찰
+                        낙찰 후 나머지 95%({won(BID_FEE_BALANCE)}원)를 입금하지 않을 경우, 본 사이트의 해당 입찰
                         진행이 취소(제한)되며 <strong>해당 업체명 및 사업자등록번호는 향후 본 사이트의 모든 입찰 참여
                         권한이 영구 제한</strong>됩니다.
                       </p>
@@ -1881,7 +1907,7 @@ export default function BiddingToolsSection({
                       className="mt-0.5 h-4 w-4 shrink-0 accent-[#BE123C]"
                     />
                     <span className="text-[10.5px] font-bold leading-relaxed text-[#9F1239]">
-                      위 참여금 구조와 미납 시 이용 제한 안내를 확인했고, 이에 동의합니다. (필수)
+                      위 계약서를 읽었고, 계약금은 소멸성이며 낙찰 시에도 입찰 참여수수료로 대체되어 환불되지 않는다는 점과 미납 시 이용 제한에 동의합니다. (필수)
                     </span>
                   </label>
                 </div>
@@ -1946,6 +1972,41 @@ export default function BiddingToolsSection({
                   />
                 </label>
 
+                {/* 계약 서명 */}
+                <div className="rounded-2xl border border-[#D8CFC0] bg-white p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-extrabold text-[#1C1917]">
+                      ✍️ 계약 서명 <span className="text-[#9F1239]">(필수)</span>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={clearSignature}
+                      className="min-h-[34px] rounded-lg border border-[#D8CFC0] bg-[#FAF8F5] px-2.5 py-1 text-[10.5px] font-bold text-[#44403C]"
+                    >
+                      다시 쓰기
+                    </button>
+                  </div>
+                  <p className="mt-1 text-[10px] font-medium leading-relaxed text-[#6B6459]">
+                    담당자{applyForm.manager.trim() ? ` ${applyForm.manager.trim()}` : ''}님이 손가락이나 마우스로
+                    아래 칸에 서명해 주세요. 서명하면 계약서에 동의한 것으로 기록됩니다.
+                  </p>
+                  <canvas
+                    ref={signatureCanvasRef}
+                    width={640}
+                    height={220}
+                    onPointerDown={startSignature}
+                    onPointerMove={moveSignature}
+                    onPointerUp={finishSignature}
+                    onPointerLeave={finishSignature}
+                    onPointerCancel={finishSignature}
+                    className="mt-2 h-36 w-full touch-none rounded-xl border border-dashed border-[#A3988B] bg-[#FFFEFA]"
+                    aria-label="계약 서명 칸"
+                  />
+                  <p className="mt-1 text-[10px] font-bold text-[#064E3B]">
+                    {signatureDataUrl ? '✓ 서명이 입력되었습니다.' : '아직 서명이 없습니다.'}
+                  </p>
+                </div>
+
                 {applyError && (
                   <div
                     className={
@@ -1972,10 +2033,10 @@ export default function BiddingToolsSection({
                   className="mt-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#059669] px-4 py-2.5 text-sm font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {applyBusy ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
-                  {applyBusy ? '접수 중…' : '신청 접수하기'}
+                  {applyBusy ? '접수 중…' : '계약 동의·서명하고 신청하기'}
                 </button>
                 <p className="text-[9.5px] font-medium leading-relaxed text-[#8A8378]">
-                  적어 주신 업체명·사업자등록번호·담당자명·연락처는 상담 진행과 참여금 정산 확인 목적으로만
+                  적어 주신 업체명·사업자등록번호·담당자명·연락처와 서명은 상담 진행, 계약 확인과 참여금 정산 확인 목적으로만
                   사용하며, 사장님만 볼 수 있습니다.
                 </p>
               </div>

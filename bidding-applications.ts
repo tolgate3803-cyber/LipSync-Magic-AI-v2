@@ -4,27 +4,36 @@
  * - 방문자는 공고 카드에서 "이 공고 분석·자문 신청"을 눌러 회사명·사업자등록번호·담당자·연락처 등을 남깁니다.
  *   (POST /api/bidding/apply — 공개)
  * - 입찰 참여금은 공고의 추정가격(presmptPrce 등)의 0.1%를 천 원 단위로 반올림해 정하고(최소 50,000원 ~ 최대 1,000,000원),
- *   예치금 10%·잔금 90%로 나눠 estimatedPrice·feeAmount·deposit10·balance90에 함께 저장합니다.
+ *   계약금 5%(소멸성·환불 불가)·잔금 95%로 나눠 estimatedPrice·feeAmount·contract5·balance95에 함께 저장합니다.
  *   공고 미선택 신청은 기본 약정금 100,000원, 금액 정보가 없는 공고는 최소 약정금 50,000원입니다.
  *   계산 규칙은 bid-fee.ts 한 곳에 있으며 화면도 같은 함수를 씁니다.
- *   ※ 실제 PG 자동결제·자동이체·자동환불이 아닙니다. 사이트는 조건 안내와 정산 기록만 담당하고,
- *     입금·환불은 관리자가 확인해 상태를 남깁니다.
+ *   ※ 실제 PG 자동결제·자동이체가 아닙니다. 사이트는 조건 안내와 정산 기록만 담당하고,
+ *     입금은 관리자가 확인해 상태를 남깁니다.
  * - 신청 목록·차단 목록은 사장님(#admin, ADMIN_PASSWORD 인증)만 읽고 고칠 수 있습니다.
  *   (GET/PATCH/DELETE /api/admin/bidding-applications, GET/POST/DELETE /api/admin/bidding-blocks)
  * - 사장님은 #admin 에서 신청 건마다 추천 예상가(원)·분석 메모를 저장할 수 있고(PATCH),
  *   그 값은 신청자가 자기 신청을 조회할 때만 보입니다.
  *   (POST /api/bidding/lookup — 사업자등록번호 또는 업체명 + 연락처 뒤 4자리 일치 건만 반환)
- * - 미납(낙찰 후 잔금 90% 미입금)으로 차단된 업체명·사업자등록번호는 영구 차단 목록에 남고,
+ * - 미납(낙찰 후 잔금 95% 미입금)으로 차단된 업체명·사업자등록번호는 영구 차단 목록에 남고,
  *   같은 이름 또는 같은 사업자등록번호로 다시 신청하면 서버가 403으로 거부합니다.
  * - Render 무료 플랜은 재시작 때 파일이 사라지므로 방문 통계와 같은 방식으로
  *   Firebase Firestore 문서(configs/jip1_bidding_apps_v1)에 바로 저장합니다.
  *   같은 문서의 payload 필드에 신청 목록, blocks 필드에 차단 목록을 함께 저장합니다.
- * - 저장하는 개인정보는 신청서에 적힌 회사명·사업자등록번호·담당자명·연락처·면허/업종·메모뿐입니다.
+ * - 저장하는 개인정보는 신청서에 적힌 회사명·사업자등록번호·담당자명·연락처·면허/업종·메모와 계약 동의·서명 기록뿐입니다.
+ *   계약금은 소멸성이며 낙찰 시에도 입찰 참여수수료로 대체되고, 미낙찰 시에도 환불되지 않습니다.
  *   접속 IP나 브라우저 정보는 저장하지 않습니다.
  */
 import crypto from "crypto";
 import type { Express, Request, RequestHandler, Response } from "express";
-import { BID_FEE_DEFAULT, BID_FEE_MAX, BID_FEE_MIN, BID_FEE_RATE, splitBidFee, settleBidFee } from "./bid-fee";
+import {
+  BID_CONTRACT_VERSION,
+  BID_FEE_DEFAULT,
+  BID_FEE_MAX,
+  BID_FEE_MIN,
+  BID_FEE_RATE,
+  splitBidFee,
+  settleBidFee,
+} from "./bid-fee";
 import { RECOMMEND_DISCLAIMER_LONG } from "./recommend";
 
 const DEFAULT_PROJECT_ID = "gen-lang-client-0252291188";
@@ -37,17 +46,17 @@ const DOC_ID = "jip1_bidding_apps_v1";
 export const BIDDING_STATUSES = ["상담대기", "약정완료", "투찰진행", "낙찰·정산", "종료"] as const;
 export type BiddingStatus = (typeof BIDDING_STATUSES)[number];
 
-/** 참여금 정산 상태(예치금 10% · 잔금 90%) */
+/** 참여금 정산 상태(계약금 5%(소멸성·환불 불가) · 잔금 95%) */
 export const SETTLE_STATUSES = [
   "참여금 안내 전",
-  "예치금 10% 확인",
-  "미낙찰 · 환불 완료",
-  "낙찰 · 잔금 90% 완납",
-  "90% 미납 · 차단",
+  "계약금 5% 확인",
+  "미낙찰 · 계약금 환불 불가 종료",
+  "낙찰 · 잔금 95% 완납",
+  "95% 미납 · 차단",
 ] as const;
 export type SettleStatus = (typeof SETTLE_STATUSES)[number];
 
-/** 기본 참여 약정금(원). 공고를 고르지 않은 신청에 씁니다. 예치금 10% + 잔금 90%로 나뉩니다. */
+/** 기본 참여 약정금(원). 공고를 고르지 않은 신청에 씁니다. 계약금 5%(소멸성·환불 불가) + 잔금 95%로 나뉩니다. */
 export const DEFAULT_FEE_TOTAL = BID_FEE_DEFAULT;
 
 export const BLOCKED_MESSAGE =
@@ -69,24 +78,36 @@ type Application = {
   adminMemo: string;
   /** 참여 약정금(원) */
   feeTotal: number;
-  /** 예치금 10%(원) */
+  /** 계약금 5%(소멸성·환불 불가)(원) */
   depositAmount: number;
-  /** 잔금 90%(원) */
+  /** 잔금 95%(원) */
   balanceAmount: number;
   /** 계산 기준 공고 추정가격(원). 0이면 금액 정보 없음 */
   estimatedPrice: number;
   /** 정산용 별칭 — 약정금 */
   feeAmount: number;
-  /** 정산용 별칭 — 예치금 10% */
+  /** 정산용 별칭 — 계약금 5%(소멸성·환불 불가) */
   deposit10: number;
-  /** 정산용 별칭 — 잔금 90% */
+  /** 정산용 별칭 — 잔금 95% */
   balance90: number;
+  /** 계약금 5%(원, 소멸성·환불 불가) */
+  contract5: number;
+  /** 낙찰 시 잔금 95%(원) */
+  balance95: number;
+  /** 계약서 동의·서명 시각(ISO). 예전 신청은 빈 문자열 */
+  contractAgreedAt: string;
+  /** 동의한 계약서 버전 */
+  contractVersion: string;
+  /** 서명자 이름(담당자명) */
+  signerName: string;
+  /** 전자서명 이미지(data URL, PNG). 관리자만 조회 가능 */
+  signatureDataUrl: string;
   settleStatus: SettleStatus;
-  /** 예치금 확인 시각 */
+  /** 계약금 확인 시각 */
   depositConfirmedAt: string;
-  /** 미낙찰 환불 처리 시각 */
+  /** 미낙찰 종료 처리 시각(예전 환불 기록 호환) */
   refundedAt: string;
-  /** 잔금 90% 완납 시각 */
+  /** 잔금 95% 완납 시각 */
   settledAt: string;
   /** 미납으로 차단된 시각 */
   blockedAt: string;
@@ -181,27 +202,35 @@ export function registerBiddingApplications(
   };
 
   const normalizeItem = (row: any): Application => {
-    // 새 기록은 estimatedPrice·feeAmount·deposit10·balance90을 쓰고,
-    // 예전 기록(예: 오주건설)은 없으므로 기본 100,000원(10,000/90,000)으로 보여 준다.
+    // 새 기록은 estimatedPrice·feeAmount·contract5·balance95을 쓰고,
+    // 예전 기록(예: 오주건설)은 없으므로 기본 100,000원(계약금 5,000/잔금 95,000)으로 보여 준다.
     const storedFee = Number(row?.feeAmount ?? row?.feeTotal);
     const parts = feeParts(
       Number.isFinite(storedFee) && storedFee > 0 ? storedFee : DEFAULT_FEE_TOTAL,
     );
+    const legacySettle: Record<string, SettleStatus> = {
+      "예치금 10% 확인": "계약금 5% 확인",
+      "미낙찰 · 환불 완료": "미낙찰 · 계약금 환불 불가 종료",
+      "낙찰 · 잔금 90% 완납": "낙찰 · 잔금 95% 완납",
+      "90% 미납 · 차단": "95% 미납 · 차단",
+    };
     const settle = (SETTLE_STATUSES as readonly string[]).includes(row?.settleStatus)
       ? (row.settleStatus as SettleStatus)
-      : "참여금 안내 전";
+      : legacySettle[String(row?.settleStatus || "")] || "참여금 안내 전";
     return {
       ...row,
       bizNo: bizDigits(row?.bizNo),
       feeTotal: parts.feeTotal,
-      depositAmount: parts.deposit10,
-      balanceAmount: parts.balance90,
+      depositAmount: parts.contract5,
+      balanceAmount: parts.balance95,
       estimatedPrice: Number.isFinite(Number(row?.estimatedPrice)) && Number(row.estimatedPrice) > 0
         ? Math.round(Number(row.estimatedPrice))
         : 0,
       feeAmount: parts.feeTotal,
-      deposit10: parts.deposit10,
-      balance90: parts.balance90,
+      deposit10: parts.contract5,
+      contract5: parts.contract5,
+      balance90: parts.balance95,
+      balance95: parts.balance95,
       settleStatus: settle,
       status: (BIDDING_STATUSES as readonly string[]).includes(row?.status)
         ? (row.status as BiddingStatus)
@@ -217,6 +246,15 @@ export function registerBiddingApplications(
           : 0,
       recommendedNote: typeof row?.recommendedNote === "string" ? row.recommendedNote : "",
       recommendedUpdatedAt: typeof row?.recommendedUpdatedAt === "string" ? row.recommendedUpdatedAt : "",
+      contractAgreedAt: typeof row?.contractAgreedAt === "string" ? row.contractAgreedAt : "",
+      contractVersion: typeof row?.contractVersion === "string" ? row.contractVersion : "",
+      signerName: typeof row?.signerName === "string" ? row.signerName : "",
+      signatureDataUrl:
+        typeof row?.signatureDataUrl === "string" &&
+        row.signatureDataUrl.startsWith("data:image/png;base64,") &&
+        row.signatureDataUrl.length <= 300000
+          ? row.signatureDataUrl
+          : "",
     };
   };
 
@@ -359,10 +397,10 @@ export function registerBiddingApplications(
     });
   };
 
-  /** 업체를 영구 차단 목록에 올리고 신청 상태를 '90% 미납 · 차단'으로 바꾼다. */
+  /** 업체를 영구 차단 목록에 올리고 신청 상태를 '95% 미납 · 차단'으로 바꾼다. */
   const blockCompany = (row: Application, reason: string): BlockedCompany => {
     const now = new Date().toISOString();
-    row.settleStatus = "90% 미납 · 차단";
+    row.settleStatus = "95% 미납 · 차단";
     row.blockedAt = now;
     row.updatedAt = now;
     const existing = blocks.find(
@@ -453,6 +491,22 @@ export function registerBiddingApplications(
       });
       return;
     }
+    // 계약서 동의와 전자서명이 없으면 접수하지 않는다.
+    // 계약금은 소멸성이며 낙찰 시에도 입찰 참여수수료로 대체되고 환불되지 않는다.
+    const signatureDataUrl = typeof body.signatureDataUrl === "string" ? body.signatureDataUrl : "";
+    if (
+      body.contractAgreed !== true ||
+      !signatureDataUrl.startsWith("data:image/png;base64,") ||
+      signatureDataUrl.length < 200 ||
+      signatureDataUrl.length > 300000
+    ) {
+      res.status(400).json({
+        ok: false,
+        error:
+          "계약서를 확인하고 동의한 뒤 서명해 주세요. 계약금은 소멸성이며 낙찰 시에도 입찰 참여수수료로 대체되어 환불되지 않습니다.",
+      });
+      return;
+    }
     // 참여금은 공고 추정가격의 0.1%(천 원 단위, 5만~100만 원)로 서버가 다시 계산한다.
     // 금액 정보가 없는 공고·공고 미선택 신청은 보낸 약정금이 범위 안일 때만 쓰고 아니면 기본 약정금.
     const fee = settleBidFee(body.estimatedPrice, body.feeTotal);
@@ -472,12 +526,14 @@ export function registerBiddingApplications(
       status: "상담대기",
       adminMemo: "",
       feeTotal: fee.feeTotal,
-      depositAmount: fee.deposit10,
-      balanceAmount: fee.balance90,
+      depositAmount: fee.contract5,
+      balanceAmount: fee.balance95,
       estimatedPrice: fee.estimatedPrice,
       feeAmount: fee.feeTotal,
-      deposit10: fee.deposit10,
-      balance90: fee.balance90,
+      deposit10: fee.contract5,
+      contract5: fee.contract5,
+      balance90: fee.balance95,
+      balance95: fee.balance95,
       settleStatus: "참여금 안내 전",
       depositConfirmedAt: "",
       refundedAt: "",
@@ -486,6 +542,10 @@ export function registerBiddingApplications(
       recommendedPrice: 0,
       recommendedNote: "",
       recommendedUpdatedAt: "",
+      contractAgreedAt: now,
+      contractVersion: BID_CONTRACT_VERSION,
+      signerName: manager,
+      signatureDataUrl,
     };
     items.push(row);
     if (items.length > LIMIT) items = items.slice(-LIMIT);
@@ -500,8 +560,10 @@ export function registerBiddingApplications(
       balanceAmount: row.balanceAmount,
       estimatedPrice: row.estimatedPrice,
       feeAmount: row.feeAmount,
-      deposit10: row.deposit10,
-      balance90: row.balance90,
+      deposit10: row.contract5,
+        contract5: row.contract5,
+      balance90: row.balance95,
+        balance95: row.balance95,
     });
   });
 
@@ -596,11 +658,15 @@ export function registerBiddingApplications(
         status: row.status,
         settleStatus: row.settleStatus,
         feeTotal: row.feeTotal,
-        deposit10: row.deposit10,
-        balance90: row.balance90,
+        deposit10: row.contract5,
+        contract5: row.contract5,
+        balance90: row.balance95,
+        balance95: row.balance95,
         depositConfirmedAt: row.depositConfirmedAt,
         refundedAt: row.refundedAt,
         settledAt: row.settledAt,
+        contractAgreedAt: row.contractAgreedAt,
+        contractVersion: row.contractVersion,
         recommendedPrice: row.recommendedPrice,
         recommendedNote: row.recommendedNote,
         recommendedUpdatedAt: row.recommendedUpdatedAt,
@@ -661,15 +727,15 @@ export function registerBiddingApplications(
       options.event?.("bidding_recommend_save");
     }
     let block: BlockedCompany | undefined;
-    if (settleStatus === "90% 미납 · 차단") {
-      block = blockCompany(row, clean(req.body?.reason, 200) || "낙찰 후 잔금 90% 미납");
+    if (settleStatus === "95% 미납 · 차단") {
+      block = blockCompany(row, clean(req.body?.reason, 200) || "낙찰 후 잔금 95% 미납");
     } else if (settleStatus) {
       const now = new Date().toISOString();
       row.settleStatus = settleStatus as SettleStatus;
       row.updatedAt = now;
-      if (settleStatus === "예치금 10% 확인" && !row.depositConfirmedAt) row.depositConfirmedAt = now;
-      if (settleStatus === "미낙찰 · 환불 완료" && !row.refundedAt) row.refundedAt = now;
-      if (settleStatus === "낙찰 · 잔금 90% 완납" && !row.settledAt) row.settledAt = now;
+      if (settleStatus === "계약금 5% 확인" && !row.depositConfirmedAt) row.depositConfirmedAt = now;
+      if (settleStatus === "미낙찰 · 계약금 환불 불가 종료" && !row.refundedAt) row.refundedAt = now; // 종료 기록(환불 아님)
+      if (settleStatus === "낙찰 · 잔금 95% 완납" && !row.settledAt) row.settledAt = now;
     }
     row.updatedAt = new Date().toISOString();
     await persist();
@@ -741,15 +807,15 @@ export function registerBiddingApplications(
       return;
     }
     blocks = blocks.filter((b) => b.id !== block.id);
-    // 차단 해제한 신청은 '예치금 10% 확인' 상태로 되돌려 관리자가 다시 판단하게 한다.
+    // 차단 해제한 신청은 '계약금 5% 확인' 상태로 되돌려 관리자가 다시 판단하게 한다.
     const linked = items.find(
       (it) =>
         (block.applicationId && it.id === block.applicationId) ||
         (block.bizNo && it.bizNo === block.bizNo) ||
         (nameKey(block.company) && nameKey(it.company) === nameKey(block.company)),
     );
-    if (linked && linked.settleStatus === "90% 미납 · 차단") {
-      linked.settleStatus = "예치금 10% 확인";
+    if (linked && linked.settleStatus === "95% 미납 · 차단") {
+      linked.settleStatus = "계약금 5% 확인";
       linked.blockedAt = "";
       linked.updatedAt = new Date().toISOString();
     }

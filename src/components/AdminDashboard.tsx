@@ -55,10 +55,16 @@ type BiddingApplication = {
   balanceAmount: number;
   /** 계산 기준 공고 추정가격(원). 0이면 금액 정보 없음 */
   estimatedPrice?: number;
-  /** 약정금·예치금 10%·잔금 90% 별칭(새 기록) */
+  /** 약정금·계약금 5%(소멸성·환불 불가)·잔금 95% */
   feeAmount?: number;
+  contract5?: number;
+  balance95?: number;
   deposit10?: number;
   balance90?: number;
+  contractAgreedAt?: string;
+  contractVersion?: string;
+  signerName?: string;
+  signatureDataUrl?: string;
   settleStatus: string;
   depositConfirmedAt: string;
   refundedAt: string;
@@ -135,13 +141,13 @@ const showBizNo = (value: string) => {
 
 const settleTone = (status: string) => {
   switch (status) {
-    case "예치금 10% 확인":
+    case "계약금 5% 확인":
       return "border-[#059669]/40 bg-[#D1FAE5] text-[#064E3B]";
-    case "미낙찰 · 환불 완료":
+    case "미낙찰 · 계약금 환불 불가 종료":
       return "border-[#2563EB]/30 bg-[#DBEAFE] text-[#1E3A8A]";
-    case "낙찰 · 잔금 90% 완납":
+    case "낙찰 · 잔금 95% 완납":
       return "border-[#7C3AED]/30 bg-[#EDE9FE] text-[#4C1D95]";
-    case "90% 미납 · 차단":
+    case "95% 미납 · 차단":
       return "border-[#BE123C]/40 bg-[#FECDD3] text-[#9F1239]";
     default:
       return "border-[#D8CFC0] bg-[#F3EEE3] text-[#5B554C]";
@@ -182,10 +188,10 @@ const resultTone = (status: string | undefined) => {
 
 /** 입찰 참여금 정산 원클릭 버튼 */
 const SETTLE_ACTIONS: Array<{ label: string; value: string; danger?: boolean }> = [
-  { label: "예치금 10% 확인", value: "예치금 10% 확인" },
-  { label: "미낙찰 · 환불 완료", value: "미낙찰 · 환불 완료" },
-  { label: "낙찰 · 잔금 90% 완납", value: "낙찰 · 잔금 90% 완납" },
-  { label: "90% 미납 · 업체 차단", value: "90% 미납 · 차단", danger: true },
+  { label: "계약금 5% 확인", value: "계약금 5% 확인" },
+  { label: "미낙찰 · 계약금 환불 불가 종료", value: "미낙찰 · 계약금 환불 불가 종료" },
+  { label: "낙찰 · 잔금 95% 완납", value: "낙찰 · 잔금 95% 완납" },
+  { label: "95% 미납 · 업체 차단", value: "95% 미납 · 차단", danger: true },
 ];
 type Stats = {
   ok: boolean;
@@ -757,14 +763,14 @@ export default function AdminDashboard({
   /** 원클릭 정산 상태 변경(미납 차단은 한 번 더 확인) */
   const settleApp = async (app: BiddingApplication, value: string) => {
     if (appsBusyId) return;
-    if (value === "90% 미납 · 차단") {
+    if (value === "95% 미납 · 차단") {
       const ok = window.confirm(
-        `${app.company} (${showBizNo(app.bizNo)})을(를) '잔금 90% 미납'으로 차단할까요?\n이 업체명·사업자등록번호로는 앞으로 이 사이트의 입찰 참여 신청이 거부됩니다.`,
+        `${app.company} (${showBizNo(app.bizNo)})을(를) '잔금 95% 미납'으로 차단할까요?\n이 업체명·사업자등록번호로는 앞으로 이 사이트의 입찰 참여 신청이 거부됩니다.`,
       );
       if (!ok) return;
       await patchApp(app, {
         settleStatus: value,
-        reason: `낙찰 후 잔금 90%(${won(app.balance90 ?? app.balanceAmount)}원) 미납`,
+        reason: `낙찰 후 잔금 95%(${won(app.balance95 ?? app.balance90 ?? app.balanceAmount)}원) 미납`,
       });
       return;
     }
@@ -1610,9 +1616,9 @@ export default function AdminDashboard({
                         </p>
                         <p>
                           <span className="font-bold text-[#6B6459]">참여금</span> 약정{" "}
-                          {won(app.feeAmount ?? app.feeTotal)}원 · 예치금 10%{" "}
-                          <strong>{won(app.deposit10 ?? app.depositAmount)}원</strong> / 잔금 90%{" "}
-                          <strong>{won(app.balance90 ?? app.balanceAmount)}원</strong>
+                          {won(app.feeAmount ?? app.feeTotal)}원 · 계약금 5%{" "}
+                          <strong>{won(app.contract5 ?? app.deposit10 ?? app.depositAmount)}원</strong> / 잔금 95%{" "}
+                          <strong>{won(app.balance95 ?? app.balance90 ?? app.balanceAmount)}원</strong>
                         </p>
                         <p className="sm:col-span-2">
                           <span className="font-bold text-[#6B6459]">공고명</span> {app.noticeName || "-"}
@@ -1632,6 +1638,27 @@ export default function AdminDashboard({
                             <span className="font-bold text-[#6B6459]">신청 메모</span> {app.memo}
                           </p>
                         ) : null}
+                        <div className="sm:col-span-2 rounded-xl border border-[#D8CFC0] bg-white p-2.5">
+                          <p className="text-[11.5px] font-bold text-[#6B6459]">
+                            계약 동의·서명{" "}
+                            {app.contractAgreedAt
+                              ? `· ${new Date(app.contractAgreedAt).toLocaleString("ko-KR", { hour12: false })}`
+                              : "· 예전 신청(서명 기록 없음)"}
+                            {app.signerName ? ` · 서명자 ${app.signerName}` : ""}
+                            {app.contractVersion ? ` · 계약서 ${app.contractVersion}` : ""}
+                          </p>
+                          <p className="mt-1 text-[11px] font-semibold leading-relaxed text-[#9F1239]">
+                            계약금은 소멸성이며 낙찰 시에도 입찰 참여수수료로 대체됩니다. 미낙찰·취소 시에도
+                            환불되지 않습니다.
+                          </p>
+                          {app.signatureDataUrl ? (
+                            <img
+                              src={app.signatureDataUrl}
+                              alt="신청자 계약 서명"
+                              className="mt-2 h-24 w-full max-w-sm rounded-lg border border-dashed border-[#A3988B] bg-white object-contain"
+                            />
+                          ) : null}
+                        </div>
                       </div>
 
                       <div className="mt-3 rounded-xl border border-[#EFE8DA] bg-[#FBF8F1] p-2.5">
@@ -1690,19 +1717,19 @@ export default function AdminDashboard({
                             {results[app.id].status === "won" ? (
                               <button
                                 type="button"
-                                onClick={() => void settleApp(app, "낙찰 · 잔금 90% 완납")}
+                                onClick={() => void settleApp(app, "낙찰 · 잔금 95% 완납")}
                                 className="mt-1.5 min-h-[34px] rounded-lg border border-[#059669]/50 bg-white px-2.5 py-1 text-[11px] font-bold text-[#064E3B]"
                               >
-                                이 결과로 ‘낙찰 · 잔금 90% 완납’ 기록
+                                이 결과로 ‘낙찰 · 잔금 95% 완납’ 기록
                               </button>
                             ) : null}
                             {results[app.id].status === "lost" ? (
                               <button
                                 type="button"
-                                onClick={() => void settleApp(app, "미낙찰 · 환불 완료")}
+                                onClick={() => void settleApp(app, "미낙찰 · 계약금 환불 불가 종료")}
                                 className="mt-1.5 min-h-[34px] rounded-lg border border-[#F59E0B]/60 bg-white px-2.5 py-1 text-[11px] font-bold text-[#92400E]"
                               >
-                                이 결과로 ‘미낙찰 · 환불 완료’ 기록
+                                이 결과로 ‘미낙찰 · 계약금 환불 불가 종료’ 기록
                               </button>
                             ) : null}
                             {results[app.id].links?.length ? (
@@ -1723,10 +1750,10 @@ export default function AdminDashboard({
                           </div>
                         ) : null}
                         <p className="mt-1.5 text-[10.5px] leading-relaxed text-[#8A8378]">
-                          단추를 누르면 정산 상태만 기록됩니다. 실제 입금·환불을 확인한 뒤 누르세요.
+                          단추를 누르면 정산 상태만 기록됩니다. 실제 입금을 확인한 뒤 누르세요. 계약금은 소멸성이며 낙찰 시에도 입찰 참여수수료로 대체되어 환불되지 않습니다.
                           {" "}
-                          {app.depositConfirmedAt ? `· 예치금 확인 ${new Date(app.depositConfirmedAt).toLocaleDateString("ko-KR")}` : ""}
-                          {app.refundedAt ? ` · 환불 ${new Date(app.refundedAt).toLocaleDateString("ko-KR")}` : ""}
+                          {app.depositConfirmedAt ? `· 계약금 확인 ${new Date(app.depositConfirmedAt).toLocaleDateString("ko-KR")}` : ""}
+                          {app.refundedAt ? ` · 미낙찰 종료 ${new Date(app.refundedAt).toLocaleDateString("ko-KR")}` : ""}
                           {app.settledAt ? ` · 완납 ${new Date(app.settledAt).toLocaleDateString("ko-KR")}` : ""}
                           {app.blockedAt ? ` · 차단 ${new Date(app.blockedAt).toLocaleDateString("ko-KR")}` : ""}
                         </p>
@@ -1867,7 +1894,7 @@ export default function AdminDashboard({
                 </button>
               </div>
               <p className="mt-1 text-[12.5px] leading-relaxed text-[#8A8378]">
-                잔금 90%를 내지 않은 업체가 영구 등록되는 곳입니다. 여기에 있는 업체명·사업자등록번호로는
+                잔금 95%를 내지 않은 업체가 영구 등록되는 곳입니다. 여기에 있는 업체명·사업자등록번호로는
                 새 입찰 자문 신청이 서버에서 거부(403)됩니다. 차단 해제하면 다시 신청할 수 있습니다.
               </p>
 
@@ -1893,7 +1920,7 @@ export default function AdminDashboard({
                     type="text"
                     value={blockDraft.reason}
                     onChange={(e) => setBlockDraft((prev) => ({ ...prev, reason: e.target.value }))}
-                    placeholder="사유 (예: 잔금 90% 미납)"
+                    placeholder="사유 (예: 잔금 95% 미납)"
                     className="rounded-xl border border-[#D8CFC0] bg-[#FBFAF7] px-3 py-2 text-[13px] outline-none focus:border-[#059669]"
                   />
                   <button
