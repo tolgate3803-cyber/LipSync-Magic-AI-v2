@@ -20,7 +20,7 @@
  *   Firebase Firestore 문서(configs/jip1_bidding_apps_v1)에 바로 저장합니다.
  *   같은 문서의 payload 필드에 신청 목록, blocks 필드에 차단 목록을 함께 저장합니다.
  * - 저장하는 개인정보는 신청서에 적힌 회사명·사업자등록번호·담당자명·연락처·면허/업종·메모와 계약 동의·서명 기록뿐입니다.
- *   계약금은 소멸성이며 낙찰 시에도 입찰 참여수수료로 대체되고, 미낙찰 시에도 환불되지 않습니다.
+ *   계약금은 소멸성이며 입찰에 떨어지더라도 입찰 참여수수료로 대체되고, 미낙찰 시에도 환불되지 않습니다.
  *   접속 IP나 브라우저 정보는 저장하지 않습니다.
  */
 import crypto from "crypto";
@@ -492,7 +492,7 @@ export function registerBiddingApplications(
       return;
     }
     // 계약서 동의와 전자서명이 없으면 접수하지 않는다.
-    // 계약금은 소멸성이며 낙찰 시에도 입찰 참여수수료로 대체되고 환불되지 않는다.
+    // 계약금은 소멸성이며 입찰에 떨어지더라도 입찰 참여수수료로 대체되고 환불되지 않는다.
     const signatureDataUrl = typeof body.signatureDataUrl === "string" ? body.signatureDataUrl : "";
     if (
       body.contractAgreed !== true ||
@@ -503,7 +503,7 @@ export function registerBiddingApplications(
       res.status(400).json({
         ok: false,
         error:
-          "계약서를 확인하고 동의한 뒤 서명해 주세요. 계약금은 소멸성이며 낙찰 시에도 입찰 참여수수료로 대체되어 환불되지 않습니다.",
+          "계약서를 확인하고 동의한 뒤 서명해 주세요. 계약금은 소멸성이며 입찰에 떨어지더라도 입찰 참여수수료로 대체되어 환불되지 않습니다.",
       });
       return;
     }

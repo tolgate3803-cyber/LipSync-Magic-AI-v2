@@ -715,7 +715,7 @@ export default function BiddingToolsSection({
     setApplyError('');
     if (!applyReady) {
       setApplyError(
-        '회사명·사업자등록번호(10자리)·담당자명·연락처를 적고, 계약서에 동의한 뒤 서명해 주세요. 계약금은 소멸성이며 낙찰 시에도 입찰 참여수수료로 대체되어 환불되지 않습니다.',
+        '회사명·사업자등록번호(10자리)·담당자명·연락처를 적고, 계약서에 동의한 뒤 서명해 주세요. 계약금은 소멸성이며 입찰에 떨어지더라도 입찰 참여수수료로 대체되어 환불되지 않습니다.',
       );
       return;
     }
@@ -1513,7 +1513,7 @@ export default function BiddingToolsSection({
           내 신청 · 추천 예상가 조회
         </button>
         <p className="mt-1.5 text-[10px] font-medium leading-relaxed text-[#44403C]">
-          참여금 = 공고 {BID_FEE_RULE_TEXT} · 계약금 5%(소멸성·환불 불가) + 낙찰 시 잔금 95%. 계약금은 소멸성이며 낙찰 시에도 입찰 참여수수료로 대체됩니다. 공고를 고르지 않고 신청하면 기본
+          참여금 = 공고 {BID_FEE_RULE_TEXT} · 계약금 5%(소멸성·환불 불가) + 낙찰 시 잔금 95%. 계약금은 소멸성이며 입찰에 떨어지더라도 입찰 참여수수료로 대체됩니다. 공고를 고르지 않고 신청하면 기본
           약정금 {won(BID_FEE_DEFAULT)}원 기준입니다.
         </p>
       </div>
@@ -1770,7 +1770,7 @@ export default function BiddingToolsSection({
                   <strong>{won((applyDoneFee || applyFee).feeTotal)}원</strong> · 계약금 5%{' '}
                   <strong>{won((applyDoneFee || applyFee).contract5)}원</strong> / 잔금 95%{' '}
                   <strong>{won((applyDoneFee || applyFee).balance95)}원</strong>. 담당자가 연락해 계약금 입금 방법과
-                  절차를 안내드립니다. 계약금은 소멸성이며 낙찰 시에도 입찰 참여수수료로 대체되어 환불되지
+                  절차를 안내드립니다. 계약금은 소멸성이며 입찰에 떨어지더라도 입찰 참여수수료로 대체되어 환불되지
                   않습니다. 서명이 계약 기록으로 저장되었습니다.
                 </p>
                 <button
@@ -1907,7 +1907,7 @@ export default function BiddingToolsSection({
                       className="mt-0.5 h-4 w-4 shrink-0 accent-[#BE123C]"
                     />
                     <span className="text-[10.5px] font-bold leading-relaxed text-[#9F1239]">
-                      위 계약서를 읽었고, 계약금은 소멸성이며 낙찰 시에도 입찰 참여수수료로 대체되어 환불되지 않는다는 점과 미납 시 이용 제한에 동의합니다. (필수)
+                      위 계약서를 읽었고, 계약금은 소멸성이며 입찰에 떨어지더라도 입찰 참여수수료로 대체되어 환불되지 않는다는 점과 미납 시 이용 제한에 동의합니다. (필수)
                     </span>
                   </label>
                 </div>

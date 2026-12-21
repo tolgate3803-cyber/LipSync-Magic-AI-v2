@@ -1648,7 +1648,7 @@ export default function AdminDashboard({
                             {app.contractVersion ? ` · 계약서 ${app.contractVersion}` : ""}
                           </p>
                           <p className="mt-1 text-[11px] font-semibold leading-relaxed text-[#9F1239]">
-                            계약금은 소멸성이며 낙찰 시에도 입찰 참여수수료로 대체됩니다. 미낙찰·취소 시에도
+                            계약금은 소멸성이며 입찰에 떨어지더라도 입찰 참여수수료로 대체됩니다. 미낙찰·취소 시에도
                             환불되지 않습니다.
                           </p>
                           {app.signatureDataUrl ? (
@@ -1750,7 +1750,7 @@ export default function AdminDashboard({
                           </div>
                         ) : null}
                         <p className="mt-1.5 text-[10.5px] leading-relaxed text-[#8A8378]">
-                          단추를 누르면 정산 상태만 기록됩니다. 실제 입금을 확인한 뒤 누르세요. 계약금은 소멸성이며 낙찰 시에도 입찰 참여수수료로 대체되어 환불되지 않습니다.
+                          단추를 누르면 정산 상태만 기록됩니다. 실제 입금을 확인한 뒤 누르세요. 계약금은 소멸성이며 입찰에 떨어지더라도 입찰 참여수수료로 대체되어 환불되지 않습니다.
                           {" "}
                           {app.depositConfirmedAt ? `· 계약금 확인 ${new Date(app.depositConfirmedAt).toLocaleDateString("ko-KR")}` : ""}
                           {app.refundedAt ? ` · 미낙찰 종료 ${new Date(app.refundedAt).toLocaleDateString("ko-KR")}` : ""}
