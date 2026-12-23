@@ -29,6 +29,8 @@ type DayRow = {
   visitors: number;
   hits: number;
   events: Record<string, number>;
+  /** 손님 유입경로(방문 1회 기준). 예: { naver: 3, instagram: 1, direct: 5 } */
+  sources?: Record<string, number>;
   /** 분리 집계가 있는 날인지(없으면 분리 전 '기존 합산') */
   split?: boolean;
   customer?: SplitTotals;
@@ -220,6 +222,13 @@ type Stats = {
   };
   /** 분리 이전 날짜의 합산 기록 */
   legacy: { visitors: number; hits: number; days: number };
+  /** 손님 유입경로(방문 1회 기준) — 2026-12-24부터 기록 */
+  sources?: {
+    today: Record<string, number>;
+    yesterday: Record<string, number>;
+    last7: Record<string, number>;
+    last30: Record<string, number>;
+  };
   /** 오늘 순수 외부 고객 중 첫 방문 신규 고객 수 */
   todayNewVisitors?: number;
   /** 어제 순수 외부 고객 중 첫 방문 신규 고객 수 (판별 기록이 없는 날은 null) */
@@ -235,6 +244,36 @@ type Stats = {
 };
 
 const n = (v: number | undefined) => (typeof v === "number" ? v.toLocaleString("ko-KR") : "-");
+
+/** 유입경로 짧은 이름 → 화면에 보여 줄 이름 */
+const SOURCE_LABELS: Record<string, string> = {
+  direct: "직접 방문(주소·북마크)",
+  naver: "네이버",
+  instagram: "인스타그램",
+  threads: "스레드",
+  youtube: "유튜브",
+  google: "구글",
+  tiktok: "틱톡",
+  daum: "다음",
+  kakao: "카카오",
+  facebook: "페이스북",
+  x: "X(트위터)",
+  band: "밴드",
+  bing: "빙",
+  tistory: "티스토리",
+  coupang: "쿠팡",
+  disquiet: "디스콰이엇",
+  saaskr: "saaskr",
+  other: "기타",
+};
+const sourceLabel = (key: string) =>
+  SOURCE_LABELS[key] || (key.startsWith("site:") ? key.slice(5) : key);
+
+/** 유입경로 합계를 많은 순서로 정렬한 목록 */
+const sortedSources = (record: Record<string, number> | undefined) =>
+  Object.entries(record || {})
+    .filter(([, count]) => Number(count) > 0)
+    .sort((a, b) => Number(b[1]) - Number(a[1]));
 
 /** GET /api/admin/usage — 실시간 서버 메모리(RAM)·트래픽(대역폭) 사용량 */
 type ServerUsage = {
@@ -531,6 +570,7 @@ export default function AdminDashboard({
           auto: { today: zero, yesterday: zero, last7: zero, last30: zero },
         },
         legacy: raw.legacy || { visitors: 0, hits: 0, days: 0 },
+        sources: raw.sources || { today: {}, yesterday: {}, last7: {}, last30: {} },
         splitStartedAt: raw.splitStartedAt || null,
         deviceMarked: Boolean(raw.deviceMarked),
         internalEventTotals: raw.internalEventTotals || {},
@@ -1169,6 +1209,54 @@ export default function AdminDashboard({
                   );
                 })}
               </div>
+            </section>
+
+            {/* ①-2 손님 유입경로(referrer·utm_source) */}
+            <section className="mt-3 rounded-3xl border border-[#E0D6C4] bg-white p-4 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-[15px] font-extrabold" style={{ color: accent }}>
+                    🧭 손님 유입경로
+                  </p>
+                  <p className="mt-0.5 text-[12.5px] leading-relaxed text-[#6B6459]">
+                    어디에서 들어왔는지(네이버·인스타·유튜브·스레드·검색 등)를 방문 기준으로 셉니다. 2026-12-24부터 기록합니다.
+                  </p>
+                </div>
+              </div>
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                {([
+                  { label: "오늘", value: stats.sources?.today },
+                  { label: "최근 7일", value: stats.sources?.last7 },
+                  { label: "최근 30일", value: stats.sources?.last30 },
+                ] as Array<{ label: string; value?: Record<string, number> }>).map((item) => {
+                  const list = sortedSources(item.value);
+                  return (
+                    <div key={item.label} className="rounded-2xl border border-[#EFE8DA] bg-[#FBFAF7] p-3.5">
+                      <p className="text-[12.5px] font-bold text-[#6B6459]">{item.label}</p>
+                      {list.length === 0 ? (
+                        <p className="mt-2 text-[12px] text-[#8A8378]">아직 기록이 없습니다.</p>
+                      ) : (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {list.map(([key, count]) => (
+                            <span
+                              key={key}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#D8CFC0] bg-white px-2 py-1 text-[11.5px] font-bold text-[#3F3A33]"
+                            >
+                              {sourceLabel(key)}
+                              <span className="font-extrabold" style={{ color: accent }}>
+                                {n(Number(count))}
+                              </span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="mt-2 text-[11.5px] leading-relaxed text-[#8A8378]">
+                주소에 utm_source 가 있으면 그 값을, 없으면 들어오기 직전 페이지(Referer)의 주소만 보고 분류합니다. 같은 사이트 안 이동은 세지 않습니다.
+              </p>
             </section>
 
             {/* ② 관리자·점검 접속 — 보조 수치로 분리 */}

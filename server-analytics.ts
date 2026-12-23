@@ -53,6 +53,12 @@ type DayRecord = {
    * '오늘 처음 방문한 신규 고객'을 세는 데에만 씁니다(순수 외부 고객만 기록).
    */
   customerUids?: string[];
+  /**
+   * 2026-12-24부터: 순수 외부 고객이 어디에서 들어왔는지(방문 1회마다 하나).
+   * 주소의 utm_source 또는 Referer 호스트만 보고 짧은 이름으로 묶습니다.
+   * 예: { naver: 12, instagram: 3, direct: 8, "site:example.com": 1 }
+   */
+  sources?: Record<string, number>;
 };
 
 type Store = {
@@ -105,6 +111,81 @@ function sanitizeEventName(raw: unknown): string | null {
   const v = raw.trim().toLowerCase();
   if (!/^[a-z0-9_:]{2,48}$/.test(v)) return null;
   return v;
+}
+
+/** 유입경로 분류용 별칭 표 — utm_source 값과 Referer 호스트에 함께 씁니다. */
+const SOURCE_ALIASES: Array<[RegExp, string]> = [
+  [/naver|blog\.me/, "naver"],
+  [/instagram|insta|(^|[^a-z])ig([^a-z]|$)/, "instagram"],
+  [/threads/, "threads"],
+  [/youtube|youtu\.be|(^|[^a-z])yt([^a-z]|$)/, "youtube"],
+  [/google|gclid/, "google"],
+  [/tiktok/, "tiktok"],
+  [/daum/, "daum"],
+  [/kakao/, "kakao"],
+  [/facebook|(^|[^a-z])fb([^a-z]|$)|meta\.com/, "facebook"],
+  [/twitter|(^|[^a-z])x\.com/, "x"],
+  [/band\.us|bandapp|(^|[^a-z])band([^a-z]|$)/, "band"],
+  [/bing/, "bing"],
+  [/tistory/, "tistory"],
+  [/coupang/, "coupang"],
+  [/disquiet/, "disquiet"],
+  [/saaskr/, "saaskr"],
+];
+
+/** 알려진 유입처면 짧은 이름을, 처음 보는 곳이면 null을 돌려줍니다. */
+function knownSourceName(text: string): string | null {
+  const t = text.trim().toLowerCase();
+  if (!t) return null;
+  for (const [re, name] of SOURCE_ALIASES) {
+    if (re.test(t)) return name;
+  }
+  return null;
+}
+
+/**
+ * 이 페이지 방문의 유입경로를 분류합니다.
+ * 우선순위: 주소의 utm_source → Referer 호스트 → 직접 방문(direct).
+ * 같은 사이트 안에서 옮겨 온 경우(자체 호스트 Referer)는 유입경로로 세지 않도록 null.
+ */
+function classifySource(req: Request): string | null {
+  try {
+    let utm = "";
+    try {
+      const u = new URL(req.originalUrl || req.url || "/", "http://local");
+      utm = String(u.searchParams.get("utm_source") || "").trim().toLowerCase();
+    } catch {
+      utm = "";
+    }
+    if (utm) {
+      const known = knownSourceName(utm);
+      if (known) return known;
+      const safeUtm = utm.replace(/[^a-z0-9._-]/g, "").slice(0, 30);
+      return safeUtm ? `site:${safeUtm}` : "other";
+    }
+    const ref = String(req.headers.referer || req.headers.referrer || "").trim();
+    if (!ref) return "direct";
+    let host = "";
+    try {
+      host = new URL(ref).hostname.toLowerCase().replace(/^www\./, "");
+    } catch {
+      return "direct";
+    }
+    if (!host) return "direct";
+    const selfHosts = new Set([
+      String(req.headers.host || "").toLowerCase().replace(/^www\./, ""),
+      "jip.ojust.kr",
+      "jip1-hnrh.onrender.com",
+      "jip1.onrender.com",
+    ]);
+    if (selfHosts.has(host)) return null;
+    const known = knownSourceName(host);
+    if (known) return known;
+    const safeHost = host.replace(/[^a-z0-9.-]/g, "").slice(0, 30).replace(/^\.+|\.+$/g, "");
+    return safeHost ? `site:${safeHost}` : "other";
+  } catch {
+    return "direct";
+  }
 }
 
 function clientIp(req: Request): string {
@@ -197,6 +278,9 @@ function pickRemoteStore(raw: unknown, fallbackSalt: string): Store | null {
     if (day.customerUids !== undefined) {
       pick.customerUids = stringArray(day.customerUids);
     }
+    if (day.sources !== undefined) {
+      pick.sources = mergeCountObjects({}, asRecord(day.sources));
+    }
     days[key] = pick;
   }
   return {
@@ -233,6 +317,9 @@ function mergeDayRecord(localDay: DayRecord, remoteDay: DayRecord): DayRecord {
   }
   if (localDay.customerUids !== undefined || remoteDay.customerUids !== undefined) {
     merged.customerUids = mergeStringSets(localDay.customerUids, remoteDay.customerUids, 20000);
+  }
+  if (localDay.sources !== undefined || remoteDay.sources !== undefined) {
+    merged.sources = mergeCountObjects(localDay.sources, remoteDay.sources);
   }
   return merged;
 }
@@ -451,6 +538,14 @@ export function createAdminAnalytics(
           pushUnique((day.customerUids = day.customerUids || []), stableVisitorHashFor(req));
           day.hits += 1;
           pushUnique(day.visitors, visitorHash);
+          // 유입경로(referrer·utm_source) — 순수 외부 고객 페이지 방문에만 가볍게 기록
+          const source = classifySource(req);
+          if (source) {
+            const sources = (day.sources = day.sources || {});
+            // 처음 보는 외부 사이트 이름이 너무 많이 쌓이지 않게 60개까지만 남기고 나머지는 other
+            const key = sources[source] !== undefined || Object.keys(sources).length < 60 ? source : "other";
+            sources[key] = (Number(sources[key]) || 0) + 1;
+          }
         }
         dirty = true;
       }
@@ -694,6 +789,7 @@ export function createAdminAnalytics(
         visitors: day ? day.visitors.length : 0,
         hits: day ? day.hits : 0,
         events: day ? day.events : {},
+        sources: day && day.sources ? day.sources : {},
         /** 분리 집계가 있는 날인지(없으면 '기존 합산') */
         split,
         customer: pickPart(key, "customer"),
@@ -718,6 +814,18 @@ export function createAdminAnalytics(
         if (!day) return acc;
         return acc + (field === "visitors" ? day.visitors.length : day.hits);
       }, 0);
+
+    /** 여러 날의 유입경로 합계 */
+    const sumSources = (keys: string[]): Record<string, number> => {
+      const out: Record<string, number> = {};
+      for (const key of keys) {
+        const src = store.days[key]?.sources || {};
+        for (const [name, count] of Object.entries(src)) {
+          out[name] = (out[name] || 0) + (Number(count) || 0);
+        }
+      }
+      return out;
+    };
 
     const eventTotals: Record<string, number> = {};
     const internalEventTotals: Record<string, number> = {};
@@ -797,6 +905,13 @@ export function createAdminAnalytics(
         },
       },
       legacy,
+      /** 순수 외부 고객 유입경로(방문 1회 기준) — 2026-12-24부터 기록 */
+      sources: {
+        today: sumSources([today]),
+        yesterday: sumSources([kstDateKey(-1)]),
+        last7: sumSources(dayKeys(7)),
+        last30: sumSources(monthKeys),
+      },
       /** 오늘 순수 외부 고객 중 첫 방문 신규 고객 수 (오늘 고객 옆 괄호 숫자) */
       todayNewVisitors,
       /** 어제 순수 외부 고객 중 첫 방문 신규 고객 수 (첫 방문 판별 기록이 없는 날은 null) */
