@@ -164,6 +164,30 @@ const QUOTE_TEMPLATES = [
   }
 ];
 
+// 첫 화면 원터치 프리셋 「예시 30평으로 바로 해보기」 기본 조건
+//  · 바닥 30평(약 99㎡) · 지상 2층 단독주택 · 지하 없음 — 숫자 입력 없이 한 번에 견적 미리보기
+//  · 기존 정책 그대로: 무료 체험 1회를 사용하며, 이미 사용했고 이용권이 없으면 맞춤 계산 이용권(10,000원) 안내
+const PRESET_30PYEONG = {
+  buildingName: "예시 · 30평 단독주택",
+  buildingUsage: "단독주택",
+  buildingStructure: "철근콘크리트",
+  landArea: 165,          // 약 50평 대지 (건폐율 약 60%)
+  pyungArea: 30,
+  buildingArea: 99,       // 30평 × 3.30578 ≒ 99㎡
+  roofArea: 109,          // 99㎡ × 1.1
+  floorsAbove: 2,
+  floorsBelow: 0,
+  floorHeight: 2.8,
+  buildingHeight: 5.6,    // 지상 2층 × 2.8m
+  waterLevel: 3,
+  excavationDepth: 1.5,
+  foundationThickness: 400,
+  roofType: "스패니쉬 기와 마감",
+  tier: "standard" as const,
+  title: "예시 견적서 · 30평 단독주택 신축 (지상 2층)",
+  prompt: "바닥면적 30평에 지상 2층 단독주택 신축 견적을 뽑아줘",
+};
+
 export const APP_CATEGORIES = [
   {
     id: 'estimate' as const,
@@ -207,6 +231,8 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<'avatar' | 'estimate' | 'youtube' | 'blueprint'>('estimate');
   const [isMobileNavOpen, setIsMobileNavOpen] = useState<boolean>(false);
   const [estimateView, setEstimateView] = useState<'estimate' | 'bidding'>('estimate');
+  // 첫 화면 「예시 30평으로 바로 해보기」 실행 후 히어로 카드 안에 보여 주는 견적 미리보기
+  const [presetPreviewOpen, setPresetPreviewOpen] = useState<boolean>(false);
   
   // Custom briefing media player states
   const [briefingMode, setBriefingMode] = useState<'default' | 'youtube' | 'uploaded'>('default');
@@ -2910,6 +2936,82 @@ export default function App() {
     }, 140);
   };
 
+  /* 첫 화면 원터치 프리셋 — 「예시 30평으로 바로 해보기」
+   * 바닥 30평·지상 2층 단독주택 조건을 세팅하고 42개 표준 공정표를 바로 다시 계산한다.
+   * 무료 체험 1회 정책 그대로: 무료 1회를 아직 안 썼으면 이 클릭으로 1회 소진, 이미 썼으면 맞춤 계산 이용권 안내를 띄운다. */
+  const applyPreset30Pyeong = () => {
+    if (!checkCalcAllowed()) return;
+    const p = PRESET_30PYEONG;
+    const tier = p.tier;
+
+    // 표준 42개 공정표(근린생활·상가 템플릿, 모든 공정 id가 수량 공식과 1:1)를 30평 조건으로 재계산
+    const baseItems = QUOTE_TEMPLATES[1].items.map(item => ({ ...item })) as EstimateItem[];
+    const recalculatedItems = buildRecalculatedItems(
+      baseItems,
+      p.buildingArea,
+      p.floorsAbove,
+      p.floorsBelow,
+      p.buildingHeight,
+      p.excavationDepth,
+      p.foundationThickness,
+      p.roofArea,
+      tier
+    );
+    setEstimateItems(recalculatedItems);
+    recalculateSoftCosts(p.pyungArea, p.floorsAbove, p.floorsBelow, tier);
+    setCostTier(tier);
+
+    setMasterBuildingName(p.buildingName);
+    setMasterBuildingUsage(p.buildingUsage);
+    setMasterBuildingStructure(p.buildingStructure);
+    setMasterLandArea(p.landArea);
+    setMasterPyungArea(p.pyungArea);
+    setMasterBuildingArea(p.buildingArea);
+    setMasterRoofArea(p.roofArea);
+    setMasterFloorsAbove(p.floorsAbove);
+    setMasterFloorsBelow(p.floorsBelow);
+    setMasterFloorHeight(p.floorHeight);
+    setMasterBuildingHeight(p.buildingHeight);
+    setMasterWaterLevel(p.waterLevel);
+    setMasterExcavationDepth(p.excavationDepth);
+    setMasterFoundationThickness(p.foundationThickness);
+    setMasterRoofType(p.roofType);
+    setEstimateTitle(p.title);
+    setNaturalLanguagePrompt(p.prompt);
+    setIsInputAutoMode(false);
+    setIsAutoSync(true);
+
+    setActiveTab('estimate');
+    setEstimateView('estimate');
+    setPresetPreviewOpen(true);
+    setSyncNotice({
+      visible: true,
+      message: "✅ 예시 30평(단독주택 · 지상 2층 · 바닥 30평) 조건으로 기본 입력과 42개 공정 견적을 바로 다시 계산했습니다.",
+    });
+    window.setTimeout(() => setSyncNotice(prev => ({ ...prev, visible: false })), 6000);
+
+    // 첫 화면 예시 버튼 클릭 수를 #admin 기능 통계에 남긴다
+    void fetch('/api/track', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ event: 'preset_30pyeong' }),
+    }).catch(() => {});
+
+    // 미리보기 카드로 이동
+    window.setTimeout(() => {
+      document.getElementById('preset-30pyeong-preview')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 160);
+  };
+
+  /* 첫 화면 미리보기에서 상세 견적 결과(총 사업비 분석 리포트)로 이동 */
+  const goToEstimateReport = () => {
+    setActiveTab('estimate');
+    setEstimateView('estimate');
+    window.setTimeout(() => {
+      document.getElementById('estimate-result-report')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 140);
+  };
+
   /* 첫 화면 바로가기 — 견적 탭의 바닥평수 입력칸으로 이동 */
   const goToEstimateInput = () => {
     setActiveTab('estimate');
@@ -3240,6 +3342,20 @@ export default function App() {
                 <p className="text-[11px] sm:text-xs font-medium leading-relaxed text-[#E7E2D8]">
                   바닥면적만 넣으면 42개 공정 공사비가 바로 계산되고, 나라장터에 올라온 건축·설계 입찰공고는 앱 안에서 바로 확인합니다. 첫 화면 기본 샘플 견적표와 무료 체험 1회 맞춤 계산(AI 자연어·평수/층수), 나라장터 입찰공고 조회는 회원가입 없이 무료입니다. (추가 맞춤 계산·조건 변경 재계산·A4 인쇄/PDF 이용권 10,000원 · 엑셀 원본 .xlsx·14시트 다운로드 50,000원)
                 </p>
+                {/* ⚡ 원터치 프리셋 — 숫자 입력 없이 예시 30평으로 바로 견적 미리보기 */}
+                <button
+                  type="button"
+                  id="preset-30pyeong-btn"
+                  onClick={applyPreset30Pyeong}
+                  className="min-h-[58px] w-full rounded-xl border border-[#FBBF24] bg-[#F59E0B] hover:bg-[#FBBF24] px-3.5 py-2.5 text-[#1C1917] transition-colors cursor-pointer flex items-center gap-2.5 shadow-[0_4px_16px_rgba(245,158,11,0.35)] select-none"
+                >
+                  <span className="text-xl shrink-0">🏠</span>
+                  <span className="flex flex-col text-left min-w-0">
+                    <span className="text-[13px] sm:text-sm font-extrabold leading-snug">예시 30평으로 바로 해보기</span>
+                    <span className="text-[10px] sm:text-[11px] font-bold text-[#3B2F0B] leading-snug">숫자 입력 없이 한 번에 · 30평 단독주택(지상 2층) 견적 미리보기 · 무료 1회</span>
+                  </span>
+                  <ChevronRight size={18} className="ml-auto shrink-0" />
+                </button>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -3266,6 +3382,53 @@ export default function App() {
                     <ChevronRight size={16} className="ml-auto shrink-0" />
                   </button>
                 </div>
+                {/* 예시 30평 견적 미리보기 결과 (버튼을 누르면 이 자리에 바로 표시) */}
+                {presetPreviewOpen && (() => {
+                  const previewTotalPyung = Math.max(1, Math.round(masterPyungArea * Math.max(1, masterFloorsAbove + masterFloorsBelow)));
+                  const previewPerPyungMan = Math.round(totalCombinedCost / previewTotalPyung / 10000);
+                  return (
+                    <div
+                      id="preset-30pyeong-preview"
+                      className="scroll-mt-24 rounded-xl border border-[#FBBF24] bg-[#F7F4EC] p-3.5 text-left text-[#1C1917] shadow-sm"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-md bg-[#F59E0B] px-2 py-0.5 text-[10px] font-extrabold text-[#1C1917]">예시 30평 결과</span>
+                        <span className="text-[11px] font-bold text-[#302B26]">
+                          {masterBuildingUsage || "단독주택"} · 바닥 {masterPyungArea}평(약 {masterBuildingArea}㎡) · 지상 {masterFloorsAbove}층{masterFloorsBelow > 0 ? ` · 지하 ${masterFloorsBelow}층` : ""} · 연면적 {previewTotalPyung.toLocaleString()}평
+                        </span>
+                      </div>
+                      <div className="mt-2">
+                        <div className="text-[10px] font-bold text-[#5F574F]">🏢 예상 총 사업비 (부가세·부대비용 포함)</div>
+                        <div className="text-lg sm:text-xl font-black text-[#064E3B] tabular-nums leading-tight">
+                          {totalCombinedCost.toLocaleString()}원
+                          <span className="ml-1.5 text-xs font-bold text-[#302B26]">(약 {(totalCombinedCost / 100000000).toFixed(1)}억 원)</span>
+                        </div>
+                        <div className="mt-1 text-[11px] font-semibold text-[#302B26] leading-relaxed tabular-nums">
+                          순수 공사비 {grandTotal.toLocaleString()}원 · 부대비용 {softCostSubTotal.toLocaleString()}원 · 연면적 평당 약 {previewPerPyungMan.toLocaleString()}만 원
+                        </div>
+                      </div>
+                      <div className="mt-2.5 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={goToEstimateReport}
+                          className="min-h-[40px] rounded-lg bg-[#059669] hover:bg-[#047857] px-3.5 py-1.5 text-[11px] font-extrabold text-white border-none cursor-pointer"
+                        >
+                          📊 상세 견적 내역 보기
+                        </button>
+                        <button
+                          type="button"
+                          onClick={goToEstimateInput}
+                          className="min-h-[40px] rounded-lg bg-[#F3ECE0] hover:bg-[#FAF6EE] px-3.5 py-1.5 text-[11px] font-bold text-[#2A2421] border border-[#D8CFC0] cursor-pointer"
+                        >
+                          ✍️ 내 건물 조건으로 바꾸기
+                        </button>
+                      </div>
+                      <p className="mt-2 text-[10px] font-medium text-[#5F574F] leading-relaxed">
+                        ※ 2026 표준품셈 기준 참고용 개략 견적입니다. 이 예시는 {calcUnlocked ? "이용권으로" : "무료 체험 1회로"} 계산되었습니다.
+                      </p>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 
@@ -3279,7 +3442,7 @@ export default function App() {
                 <span className="text-[11px] text-[#5F574F] font-bold">접기 / 펼치기</span>
               </summary>
               <ol className="mt-3 space-y-2 text-xs text-[#302B26] font-medium leading-relaxed list-decimal pl-4">
-                <li><strong className="text-[#1C1917]">견적 확인</strong> — 1번 [스마트 견적 &amp; 엑셀]에서 바닥면적·층수를 넣으면 42개 공정 금액이 바로 계산됩니다. 등급별 평당 단가도 함께 비교해 보세요.</li>
+                <li><strong className="text-[#1C1917]">견적 확인</strong> — 처음이면 맨 위 <strong>[예시 30평으로 바로 해보기]</strong>를 한 번 누르면 30평 단독주택(지상 2층) 예시 견적이 바로 계산됩니다. 1번 [스마트 견적 &amp; 엑셀]에서 바닥면적·층수를 직접 넣어도 42개 공정 금액이 바로 계산됩니다. 등급별 평당 단가도 함께 비교해 보세요.</li>
                 <li><strong className="text-[#1C1917]">도면 올리기</strong> — 아래 [뒷장]으로 2번 [도면 3D 변환기]에 가서 평면도 사진을 올리고 '3D 완공 실물 가상 렌더링하기'를 누릅니다. AI 이미지 서비스에 연결되지 않으면 가짜 그림 대신 안내가 표시됩니다.</li>
                 <li><strong className="text-[#1C1917]">출력·상담</strong> — 첫 화면 기본 샘플과 무료 체험 1회 맞춤 계산은 무료입니다. 무료 1회를 사용한 뒤 추가 맞춤 계산·조건 변경 재계산·A4 인쇄/PDF는 맞춤 계산 이용권 10,000원, 엑셀 원본(.xlsx·14시트)은 엑셀 다운로드 50,000원을 무통장 입금하고 입금 확인을 받으면 이용할 수 있습니다.</li>
               </ol>
@@ -4359,7 +4522,7 @@ export default function App() {
                         : '럭셔리 하이엔드 (기준 평당 1,550만 원대)';
 
                 return (
-                  <div className="bg-[#EFE9DC] border border-[#D8CFC0] rounded-2xl p-5 mt-2 text-left">
+                  <div id="estimate-result-report" className="scroll-mt-24 bg-[#EFE9DC] border border-[#D8CFC0] rounded-2xl p-5 mt-2 text-left">
                     <div className="flex items-start gap-3">
                       <span className="text-xl mt-0.5 shrink-0">🔍</span>
                       <div className="flex-1 min-w-0">

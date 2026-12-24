@@ -21,6 +21,7 @@ const ADMIN_EVENT_LABELS: Record<string, string> = {
   bidding_apply: '입찰 분석·자문 신청',
   bidding_recommend_save: '추천 예상가 저장',
   estimate_run: '견적 산출',
+  preset_30pyeong: '예시 30평 버튼',
   avatar_briefing: '아바타 브리핑',
   youtube_video: '홍보 영상 만들기',
 };
