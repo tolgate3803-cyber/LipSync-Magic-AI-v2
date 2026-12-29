@@ -24,6 +24,14 @@
  *   data/excel-orders.json 에도 백업합니다.
  * - 저장하는 개인정보는 신청자가 적은 이름·연락처(또는 이메일)·견적서 제목뿐입니다.
  *   접속 IP나 브라우저 정보는 저장하지 않습니다(무료 체험 1회 확인용 쿠키 제외).
+ *
+ * 편한24 제휴(2026-12-30):
+ * - 전용 링크 https://jip.ojust.kr/?ref=pyeonhan24 · 할인코드 PYEONHAN24 (대소문자 무시, 앞뒤 공백 제거)
+ * - 첫 결제 20% 할인: 맞춤 계산 10,000원 → 8,000원 / 엑셀 50,000원 → 40,000원
+ * - 유효기간: 2027-03-31 23:59:59 KST 까지
+ * - 두 상품을 통틀어 같은 연락처(전화번호·이메일)에 1회만 — 취소(rejected) 주문은 사용 횟수에서 제외
+ * - 소개 수수료 20% of finalAmount (맞춤 계산 1,600원 / 엑셀 8,000원)를 주문에 함께 저장
+ * - 금액·할인·사용 여부·만료는 모두 서버가 계산하고 확인합니다(클라이언트가 보낸 금액은 쓰지 않음).
  */
 import crypto from "crypto";
 import fs from "fs";
@@ -77,6 +85,20 @@ export const CALC_DEPOSITOR_SUFFIX = EXCEL_PRODUCTS.calc.depositorSuffix;
 export const normalizeProductType = (value: unknown): ExcelProductType => (value === "calc" ? "calc" : "excel");
 export const productInfoOf = (type: ExcelProductType) => EXCEL_PRODUCTS[type];
 
+/* ── 편한24(PYEONHAN24) 제휴 할인 상수 ───────────────────────────── */
+export const PYEONHAN24_CODE = "PYEONHAN24";
+export const PYEONHAN24_REF = "pyeonhan24";
+export const PYEONHAN24_DISCOUNT_RATE = 0.2;
+export const PYEONHAN24_COMMISSION_RATE = 0.2;
+export const PYEONHAN24_EXPIRES_AT = "2027-03-31T23:59:59+09:00";
+export const PYEONHAN24_EXPIRES_AT_MS = Date.parse(PYEONHAN24_EXPIRES_AT);
+export const PYEONHAN24_EXPIRES_LABEL = "2027.03.31 23:59";
+export const PYEONHAN24_NOTICE = "편한24 전용 20% 할인 자동 적용 (첫 결제 통틀어 1회 · ~2027.03.31)";
+export const PYEONHAN24_ALREADY_USED_MESSAGE = "이미 편한24 첫 결제 할인(통틀어 1회)을 사용하셨습니다.";
+export const PYEONHAN24_EXPIRED_MESSAGE = "편한24 할인코드(PYEONHAN24)는 2027년 3월 31일 23:59에 종료되었습니다.";
+export const PYEONHAN24_INVALID_MESSAGE = "할인코드가 올바르지 않습니다. 편한24 전용 할인코드는 PYEONHAN24 입니다.";
+export const PYEONHAN24_EMPTY_MESSAGE = "할인코드를 입력해 주세요.";
+
 export const EXCEL_ORDER_STATUSES = ["pending", "approved", "rejected"] as const;
 export type ExcelOrderStatus = (typeof EXCEL_ORDER_STATUSES)[number];
 
@@ -94,8 +116,20 @@ export type ExcelOrder = {
   productType: ExcelProductType;
   /** 상품명 */
   productName: string;
-  /** 결제 금액(원) — 서버가 상품에 따라 고정 (calc 10,000 / excel 50,000) */
+  /** 결제(입금) 금액(원) — 할인 적용 시 finalAmount, 미적용 시 정가 (calc 10,000 / excel 50,000) */
   amount: number;
+  /** 할인 전 정가(원) */
+  originalAmount: number;
+  /** 할인 금액(원) — 편한24 20% 할인 시 calc 2,000 / excel 10,000 */
+  discountAmount: number;
+  /** 할인 후 최종 결제 금액(원) */
+  finalAmount: number;
+  /** 적용된 할인코드 — "PYEONHAN24" | "" */
+  discountCode: string;
+  /** 전용 링크로 들어온 유입 코드 — "pyeonhan24" | "" */
+  referralCode: string;
+  /** 편한24 소개 수수료(원) — finalAmount 의 20% (calc 1,600 / excel 8,000), 할인 미적용 시 0 */
+  commissionAmount: number;
   status: ExcelOrderStatus;
   approvedAt: string;
   rejectedAt: string;
@@ -118,6 +152,148 @@ export type ExcelDownloadGate = {
   error?: string;
   order?: ExcelOrder;
 };
+
+export type Pyeonhan24Pricing = {
+  code: string;
+  originalAmount: number;
+  discountRate: number;
+  discountAmount: number;
+  finalAmount: number;
+  commissionAmount: number;
+  expiresAt: string;
+  expiresLabel: string;
+};
+
+/** 할인코드 정리 — 앞뒤·가운데 공백 제거, 대소문자 무시 */
+export function normalizeDiscountCode(value: unknown): string {
+  return String(typeof value === "string" ? value : "")
+    .trim()
+    .replace(/\s+/g, "")
+    .toUpperCase();
+}
+
+/** 유입 링크 코드 정리 — 소문자, 영문·숫자·-·_ 만 남김 */
+export function normalizeReferralCode(value: unknown): string {
+  return String(typeof value === "string" ? value : "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "")
+    .slice(0, 40);
+}
+
+/** 같은 사람을 알아보는 열쇠 — 이메일은 소문자, 전화번호는 숫자만 남긴다. */
+export function normalizeContactKey(value: unknown): string {
+  const v = String(typeof value === "string" ? value : "").trim();
+  if (!v) return "";
+  if (isEmail(v)) return v.toLowerCase();
+  return v.replace(/[^0-9]/g, "");
+}
+
+/** 편한24 20% 할인 금액 계산 — 서버가 상품 정가에서 직접 계산한다. */
+export function computePyeonhan24Pricing(productType: ExcelProductType): Pyeonhan24Pricing {
+  const originalAmount = EXCEL_PRODUCTS[productType].amount;
+  const discountAmount = Math.round(originalAmount * PYEONHAN24_DISCOUNT_RATE);
+  const finalAmount = originalAmount - discountAmount;
+  const commissionAmount = Math.round(finalAmount * PYEONHAN24_COMMISSION_RATE);
+  return {
+    code: PYEONHAN24_CODE,
+    originalAmount,
+    discountRate: 20,
+    discountAmount,
+    finalAmount,
+    commissionAmount,
+    expiresAt: PYEONHAN24_EXPIRES_AT,
+    expiresLabel: PYEONHAN24_EXPIRES_LABEL,
+  };
+}
+
+/** 2027-03-31 23:59:59 KST 이전인지 */
+export function isPyeonhan24Active(nowMs: number = Date.now()): boolean {
+  return nowMs <= PYEONHAN24_EXPIRES_AT_MS;
+}
+
+/** 같은 연락처에 취소되지 않은 편한24 할인 주문이 이미 있는지 (두 상품 통틀어 1회). */
+export function hasPyeonhan24BeenUsed(
+  orders: Array<Pick<ExcelOrder, "id" | "status" | "discountCode" | "contact">>,
+  contact: unknown,
+  excludeOrderId?: string,
+): boolean {
+  const key = normalizeContactKey(contact);
+  if (!key) return false;
+  return orders.some((o) => {
+    if (!o || o.id === excludeOrderId) return false;
+    if (o.status === "rejected") return false;
+    if (normalizeDiscountCode(o.discountCode) !== PYEONHAN24_CODE) return false;
+    return normalizeContactKey(o.contact) === key;
+  });
+}
+
+export type DiscountValidationResult = {
+  ok: true;
+  valid: boolean;
+  code: string;
+  reason?: "not_provided" | "unknown_code" | "expired" | "already_used";
+  message: string;
+  productType: ExcelProductType;
+  originalAmount: number;
+  discountRate: number;
+  discountAmount: number;
+  finalAmount: number;
+  commissionAmount: number;
+  expiresAt: string;
+  expiresLabel: string;
+};
+
+/** 할인코드 검증(읽기 전용) — 코드·기간·같은 연락처의 사용 이력을 서버에서 확인한다. */
+export function validateDiscountCodeAgainstOrders(
+  rawCode: unknown,
+  productType: ExcelProductType,
+  orders: Array<Pick<ExcelOrder, "id" | "status" | "discountCode" | "contact">>,
+  contact?: unknown,
+  nowMs: number = Date.now(),
+): DiscountValidationResult {
+  const code = normalizeDiscountCode(rawCode);
+  const regular = EXCEL_PRODUCTS[productType].amount;
+  const base = {
+    ok: true as const,
+    code,
+    productType,
+    originalAmount: regular,
+    discountRate: 0,
+    discountAmount: 0,
+    finalAmount: regular,
+    commissionAmount: 0,
+    expiresAt: PYEONHAN24_EXPIRES_AT,
+    expiresLabel: PYEONHAN24_EXPIRES_LABEL,
+  };
+  if (!code) {
+    return { ...base, valid: false, reason: "not_provided", message: PYEONHAN24_EMPTY_MESSAGE };
+  }
+  if (code !== PYEONHAN24_CODE) {
+    return { ...base, valid: false, reason: "unknown_code", message: PYEONHAN24_INVALID_MESSAGE };
+  }
+  if (!isPyeonhan24Active(nowMs)) {
+    return { ...base, valid: false, reason: "expired", message: PYEONHAN24_EXPIRED_MESSAGE };
+  }
+  if (hasPyeonhan24BeenUsed(orders, contact)) {
+    return { ...base, valid: false, reason: "already_used", message: PYEONHAN24_ALREADY_USED_MESSAGE };
+  }
+  const pricing = computePyeonhan24Pricing(productType);
+  return {
+    ok: true,
+    valid: true,
+    code: PYEONHAN24_CODE,
+    message: `${PYEONHAN24_NOTICE} — ${pricing.originalAmount.toLocaleString("ko-KR")}원 → ${pricing.finalAmount.toLocaleString("ko-KR")}원 (${pricing.discountAmount.toLocaleString("ko-KR")}원 할인)`,
+    productType,
+    originalAmount: pricing.originalAmount,
+    discountRate: pricing.discountRate,
+    discountAmount: pricing.discountAmount,
+    finalAmount: pricing.finalAmount,
+    commissionAmount: pricing.commissionAmount,
+    expiresAt: pricing.expiresAt,
+    expiresLabel: pricing.expiresLabel,
+  };
+}
 
 export const FREE_CALC_COOKIE = "jip1_free_calc_v1";
 const FREE_CALC_COOKIE_MAX_AGE = 60 * 60 * 24 * 365; // 1년
@@ -220,6 +396,34 @@ export function registerExcelOrders(
     // 예전(19,000원 단일 상품) 주문은 엑셀(excel) 주문으로 본다. 금액은 서버 상품가로 고정한다.
     const productType = normalizeProductType(row?.productType);
     const product = EXCEL_PRODUCTS[productType];
+    // 편한24 할인 필드 — 할인코드가 PYEONHAN24 면 정가·할인·수수료를 상품 정가 기준으로 다시 계산한다.
+    const discountCode = normalizeDiscountCode(row?.discountCode) === PYEONHAN24_CODE ? PYEONHAN24_CODE : "";
+    const referralCode = normalizeReferralCode(row?.referralCode);
+    const pricing = computePyeonhan24Pricing(productType);
+    const storedOriginal = Math.round(Number(row?.originalAmount));
+    const storedFinal = Math.round(Number(row?.finalAmount));
+    let originalAmount = product.amount;
+    let discountAmount = 0;
+    let finalAmount = product.amount;
+    let commissionAmount = 0;
+    if (discountCode === PYEONHAN24_CODE) {
+      originalAmount = pricing.originalAmount;
+      discountAmount = pricing.discountAmount;
+      finalAmount = pricing.finalAmount;
+      commissionAmount = pricing.commissionAmount;
+    } else if (
+      Number.isFinite(storedOriginal) &&
+      Number.isFinite(storedFinal) &&
+      storedOriginal > 0 &&
+      storedFinal > 0 &&
+      storedOriginal >= storedFinal &&
+      (storedOriginal !== product.amount || storedFinal !== product.amount)
+    ) {
+      // 다른 할인이었을 경우를 대비해 저장된 정가·결제액을 그대로 유지한다.
+      originalAmount = storedOriginal;
+      finalAmount = storedFinal;
+      discountAmount = originalAmount - finalAmount;
+    }
     return {
       id: normalizeId(row?.id),
       createdAt: typeof row?.createdAt === "string" ? row.createdAt : new Date().toISOString(),
@@ -229,7 +433,13 @@ export function registerExcelOrders(
       estimateTitle: clean(row?.estimateTitle, 120),
       productType,
       productName: product.name,
-      amount: product.amount,
+      amount: finalAmount,
+      originalAmount,
+      discountAmount,
+      finalAmount,
+      discountCode,
+      referralCode,
+      commissionAmount,
       status: (EXCEL_ORDER_STATUSES as readonly string[]).includes(row?.status)
         ? (row.status as ExcelOrderStatus)
         : "pending",
@@ -415,12 +625,46 @@ export function registerExcelOrders(
     id: row.id,
     status: row.status,
     amount: row.amount,
+    originalAmount: row.originalAmount,
+    discountAmount: row.discountAmount,
+    finalAmount: row.finalAmount,
+    discountCode: row.discountCode,
+    referralCode: row.referralCode,
+    discountApplied: row.discountAmount > 0,
     productType: row.productType,
     productName: row.productName || EXCEL_PRODUCTS[row.productType]?.name || EXCEL_PRODUCT_NAME,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     approvedAt: row.approvedAt,
     rejectedAt: row.rejectedAt,
+  });
+
+  // ── 할인코드 검증 (공개 · 읽기 전용) ──
+  // 코드의 유효성·유효기간·같은 연락처의 사용 여부를 서버에서 확인해 금액을 돌려준다.
+  // 주문을 만들거나 저장하지 않는다.
+  const validateRecent = new Map<string, number[]>();
+  app.post("/api/discount-code/validate", async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (tooMany(validateRecent, ipOf(req), 120, 10 * 60 * 1000)) {
+      res.status(429).json({
+        ok: false,
+        error: "할인코드 확인을 너무 여러 번 시도했습니다. 잠시 뒤에 다시 시도해 주세요.",
+      });
+      return;
+    }
+    await ensureLoaded();
+    if (c.enabled && !loaded) {
+      res.status(503).json({
+        ok: false,
+        error: "지금 할인코드 확인 저장소 연결이 잠시 불안정합니다. 1분 뒤에 다시 시도해 주세요.",
+      });
+      return;
+    }
+    const body = req.body || {};
+    const productType = normalizeProductType(body.productType);
+    const contact = clean(body.contact, 80);
+    const result = validateDiscountCodeAgainstOrders(body.code, productType, items, contact);
+    res.json(result);
   });
 
   // ── 주문 신청 (공개) — /api/excel-orders 와 공용 /api/orders 둘 다 같은 처리 ──
@@ -452,10 +696,33 @@ export function registerExcelOrders(
       });
       return;
     }
-    // 금액은 클라이언트가 보낸 amount 를 절대 쓰지 않고 서버가 상품별로 고정한다.
+    // 금액은 클라이언트가 보낸 amount 를 절대 쓰지 않고 서버가 상품별로 계산한다.
     // productType: 'calc' → 10,000원 / 'excel'(또는 미지정) → 50,000원
     const productType = normalizeProductType(body.productType);
     const product = EXCEL_PRODUCTS[productType];
+    // 편한24 할인 — 전용 링크(ref=pyeonhan24)는 자동으로 PYEONHAN24 코드를 적용하고,
+    // 직접 입력한 할인코드가 있으면 그 코드를 쓴다. 모르는 코드는 주문을 받지 않는다.
+    const referralCode = normalizeReferralCode(body.referralCode);
+    const typedCode = normalizeDiscountCode(body.discountCode);
+    const requestedCode = typedCode || (referralCode === PYEONHAN24_REF ? PYEONHAN24_CODE : "");
+    if (typedCode && typedCode !== PYEONHAN24_CODE) {
+      res.status(400).json({ ok: false, error: PYEONHAN24_INVALID_MESSAGE });
+      return;
+    }
+    let appliedPricing: Pyeonhan24Pricing | null = null;
+    let discountRejected: { code: string; reason: string; message: string } | null = null;
+    if (requestedCode) {
+      const check = validateDiscountCodeAgainstOrders(requestedCode, productType, items, contact);
+      if (check.valid) {
+        appliedPricing = computePyeonhan24Pricing(productType);
+      } else {
+        discountRejected = {
+          code: requestedCode,
+          reason: check.reason || "invalid",
+          message: check.message,
+        };
+      }
+    }
     const now = new Date().toISOString();
     const existing = new Set(items.map((it) => it.id));
     const row: ExcelOrder = {
@@ -467,7 +734,13 @@ export function registerExcelOrders(
       estimateTitle,
       productType,
       productName: product.name,
-      amount: product.amount,
+      amount: appliedPricing ? appliedPricing.finalAmount : product.amount,
+      originalAmount: appliedPricing ? appliedPricing.originalAmount : product.amount,
+      discountAmount: appliedPricing ? appliedPricing.discountAmount : 0,
+      finalAmount: appliedPricing ? appliedPricing.finalAmount : product.amount,
+      discountCode: appliedPricing ? PYEONHAN24_CODE : "",
+      referralCode,
+      commissionAmount: appliedPricing ? appliedPricing.commissionAmount : 0,
       status: "pending",
       approvedAt: "",
       rejectedAt: "",
@@ -478,8 +751,14 @@ export function registerExcelOrders(
     items.push(row);
     if (items.length > LIMIT) items = items.slice(-LIMIT);
     options.event?.(productType === "calc" ? "calc_order_create" : "excel_order_create");
+    if (appliedPricing) options.event?.("pyeonhan24_order_create");
     await persist();
-    res.json({ ok: true, order: { ...publicOrder(row), name: row.name } });
+    res.json({
+      ok: true,
+      order: { ...publicOrder(row), name: row.name },
+      discountApplied: Boolean(appliedPricing),
+      discountRejected: discountRejected || undefined,
+    });
   };
   app.post("/api/excel-orders", createOrderHandler);
   app.post("/api/orders", createOrderHandler);
@@ -535,6 +814,19 @@ export function registerExcelOrders(
         calcDepositorSuffix: CALC_DEPOSITOR_SUFFIX,
       },
       statuses: EXCEL_ORDER_STATUSES,
+      pyeonhan24: {
+        code: PYEONHAN24_CODE,
+        ref: PYEONHAN24_REF,
+        discountRate: PYEONHAN24_DISCOUNT_RATE * 100,
+        commissionRate: PYEONHAN24_COMMISSION_RATE * 100,
+        expiresAt: PYEONHAN24_EXPIRES_AT,
+        expiresLabel: PYEONHAN24_EXPIRES_LABEL,
+        notice: PYEONHAN24_NOTICE,
+        pricing: {
+          calc: computePyeonhan24Pricing("calc"),
+          excel: computePyeonhan24Pricing("excel"),
+        },
+      },
       items: [...items].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)),
       storage,
     });

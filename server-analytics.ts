@@ -131,6 +131,7 @@ const SOURCE_ALIASES: Array<[RegExp, string]> = [
   [/coupang/, "coupang"],
   [/disquiet/, "disquiet"],
   [/saaskr/, "saaskr"],
+  [/pyeonhan|pyenhan|편한24|편한/, "pyeonhan24"],
 ];
 
 /** 알려진 유입처면 짧은 이름을, 처음 보는 곳이면 null을 돌려줍니다. */
@@ -151,17 +152,29 @@ function knownSourceName(text: string): string | null {
 function classifySource(req: Request): string | null {
   try {
     let utm = "";
+    let refParam = "";
     try {
       const u = new URL(req.originalUrl || req.url || "/", "http://local");
       utm = String(u.searchParams.get("utm_source") || "").trim().toLowerCase();
+      refParam = String(u.searchParams.get("ref") || u.searchParams.get("referral") || "")
+        .trim()
+        .toLowerCase();
     } catch {
       utm = "";
+      refParam = "";
     }
     if (utm) {
       const known = knownSourceName(utm);
       if (known) return known;
       const safeUtm = utm.replace(/[^a-z0-9._-]/g, "").slice(0, 30);
       return safeUtm ? `site:${safeUtm}` : "other";
+    }
+    // 제휴 전용 링크의 ?ref=pyeonhan24 같은 유입 코드
+    if (refParam) {
+      const known = knownSourceName(refParam);
+      if (known) return known;
+      const safeRef = refParam.replace(/[^a-z0-9._-]/g, "").slice(0, 30);
+      return safeRef ? `ref:${safeRef}` : "other";
     }
     const ref = String(req.headers.referer || req.headers.referrer || "").trim();
     if (!ref) return "direct";

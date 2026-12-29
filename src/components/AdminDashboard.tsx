@@ -106,6 +106,13 @@ type ExcelOrder = {
   productType?: "calc" | "excel";
   productName?: string;
   amount: number;
+  /** 편한24 제휴 — 할인 전 정가·할인액·최종 결제액·할인코드·유입코드·소개 수수료 */
+  originalAmount?: number;
+  discountAmount?: number;
+  finalAmount?: number;
+  discountCode?: string;
+  referralCode?: string;
+  commissionAmount?: number;
   status: string;
   approvedAt: string;
   rejectedAt: string;
@@ -1024,6 +1031,20 @@ export default function AdminDashboard({
     : "";
   const splitDateLabel = splitDate ? dateLabel(splitDate) : "";
 
+  // 🤝 편한24 제휴 실적 — 할인 주문·할인액·소개 수수료(20%) 집계 (취소 주문은 정산 제외)
+  const pyeonhanOrders = excelOrders.filter(
+    (o) => o.discountCode === "PYEONHAN24" || o.referralCode === "pyeonhan24" || (o.discountAmount || 0) > 0,
+  );
+  const pyeonhanApproved = pyeonhanOrders.filter((o) => o.status === "approved");
+  const pyeonhanPending = pyeonhanOrders.filter((o) => o.status === "pending");
+  const pyeonhanRejected = pyeonhanOrders.filter((o) => o.status === "rejected");
+  const pyeonhanActive = pyeonhanOrders.filter((o) => o.status !== "rejected");
+  const sumOrdersBy = (rows: ExcelOrder[], pick: (o: ExcelOrder) => number | undefined) =>
+    rows.reduce((sum, o) => sum + (Number(pick(o)) || 0), 0);
+  const pyeonhanDiscountSum = sumOrdersBy(pyeonhanActive, (o) => o.discountAmount);
+  const pyeonhanCommissionApproved = sumOrdersBy(pyeonhanApproved, (o) => o.commissionAmount);
+  const pyeonhanCommissionPending = sumOrdersBy(pyeonhanPending, (o) => o.commissionAmount);
+
   if (phase === "checking") {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F7F4EC] px-6 text-[#1C1917]">
@@ -1514,6 +1535,25 @@ export default function AdminDashboard({
                 입금 계좌: 국민은행 666202-01-980099 (예금주 김상술). 입금을 확인하면 [입금 확인 · 승인]을 눌러 주세요.
                 승인된 엑셀(50,000원) 주문번호로만 엑셀 다운로드가 열리며, 엑셀 승인 주문은 화면 맞춤 계산도 함께 이용할 수 있습니다.
               </p>
+              <div
+                className="mt-2 rounded-2xl border border-[#F59E0B]/50 bg-[#FEF3C7]/60 px-3.5 py-2.5 text-[12px] font-semibold leading-relaxed text-[#3F3A33]"
+                data-testid="pyeonhan24-admin-summary"
+              >
+                🤝 <strong className="text-[#92400E]">편한24 제휴(첫 결제 20% 할인 · 코드 PYEONHAN24)</strong> — 할인 주문 {
+                  pyeonhanOrders.filter((o) => (o.discountAmount || 0) > 0).length
+                }건 (승인 {pyeonhanApproved.filter((o) => (o.discountAmount || 0) > 0).length} · 대기 {
+                  pyeonhanPending.filter((o) => (o.discountAmount || 0) > 0).length
+                }{
+                  pyeonhanRejected.filter((o) => (o.discountAmount || 0) > 0).length > 0
+                    ? ` · 취소 ${pyeonhanRejected.filter((o) => (o.discountAmount || 0) > 0).length}`
+                    : ""
+                }) · 할인 합계 {pyeonhanDiscountSum.toLocaleString("ko-KR")}원 · 
+                <strong className="text-[#92400E]">정산 수수료(승인) {pyeonhanCommissionApproved.toLocaleString("ko-KR")}원</strong>
+                {pyeonhanPending.length > 0
+                  ? ` (입금 확인 대기 포함 ${(pyeonhanCommissionApproved + pyeonhanCommissionPending).toLocaleString("ko-KR")}원)`
+                  : ""}
+                {pyeonhanOrders.length === 0 ? " — 아직 편한24 유입 주문이 없습니다." : ""}
+              </div>
               {excelOrdersError ? (
                 <p className="mt-2 rounded-xl bg-[#FDECEC] px-3 py-2 text-[12.5px] font-semibold text-[#B3261E]">
                   {excelOrdersError}
@@ -1557,6 +1597,16 @@ export default function AdminDashboard({
                                 ? "맞춤 계산 이용권"
                                 : `엑셀 다운로드${order.productType ? "" : " (구 19,000원 주문)"}`}
                             </span>
+                            {(order.discountAmount || 0) > 0 ? (
+                              <span className="ml-1.5 inline-block rounded border border-[#F59E0B]/50 bg-[#FEF3C7] px-1.5 py-0.5 text-[10.5px] font-extrabold text-[#92400E]">
+                                편한24 20% 할인 · 정가 {(order.originalAmount ?? order.amount).toLocaleString("ko-KR")}원 → 결제{" "}
+                                {(order.finalAmount ?? order.amount).toLocaleString("ko-KR")}원 (-{(order.discountAmount || 0).toLocaleString("ko-KR")}원)
+                              </span>
+                            ) : order.referralCode === "pyeonhan24" ? (
+                              <span className="ml-1.5 inline-block rounded border border-[#D8CFC0] bg-[#F3EEE3] px-1.5 py-0.5 text-[10.5px] font-extrabold text-[#5B554C]">
+                                편한24 링크 유입 (할인 미적용)
+                              </span>
+                            ) : null}
                           </p>
                           <p className="mt-0.5 text-[12px] font-semibold text-[#3F3A33]">
                             {order.productName ||
@@ -1588,6 +1638,18 @@ export default function AdminDashboard({
                             ? `${order.downloadCount}회 · 마지막 ${new Date(order.lastDownloadedAt).toLocaleString("ko-KR", { hour12: false })}`
                             : "아직 없음"}
                         </p>
+                        {order.discountCode === "PYEONHAN24" || order.referralCode ? (
+                          <p>
+                            <span className="font-bold text-[#6B6459]">편한24</span>{" "}
+                            할인코드 {order.discountCode || "-"} · 유입 {order.referralCode || "-"} · 소개 수수료{" "}
+                            <strong className="text-[#92400E]">{(order.commissionAmount || 0).toLocaleString("ko-KR")}원</strong>
+                            {order.status === "approved"
+                              ? " (승인 — 정산 대상)"
+                              : order.status === "rejected"
+                                ? " (취소 — 정산 제외)"
+                                : " (입금 확인 대기)"}
+                          </p>
+                        ) : null}
                         {order.approvedAt ? (
                           <p>
                             <span className="font-bold text-[#6B6459]">승인 시각</span>{" "}
