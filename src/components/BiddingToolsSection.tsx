@@ -70,6 +70,8 @@ interface BidNotice {
   closeAt: string;
   url: string;
   biz: 'cnstwk' | 'servc';
+  /** 공고 종류: 등록공고 · 변경공고 · 취소공고 */
+  kind: string;
 }
 
 /** 공공데이터포털 인증키는 이 브라우저(localStorage)에만 저장한다. */
@@ -209,6 +211,7 @@ const toNotice = (item: unknown, biz: 'cnstwk' | 'servc'): BidNotice => {
     closeAt: pickField(item, ['bidClseDt', 'opengDt', 'rgstDt']),
     url: pickField(item, ['bidNtceDtlUrl', 'bidNtceUrl', 'ntceDtlUrl']),
     biz,
+    kind: pickField(item, ['ntceKindNm']),
   };
 };
 
@@ -606,7 +609,15 @@ export default function BiddingToolsSection({
             return tokens.every((t) => name.includes(t.replace(/\s+/g, '')));
           })
         : collected;
-      const deduped = Array.from(new Map(matched.map((n) => [n.key, n])).values());
+      // 같은 공고번호의 차수(등록·변경·취소)가 여러 건 오면 가장 최근 차수만 남기고,
+      // 최신 차수가 취소공고인 공고는 목록에서 뺀다.
+      const latestByNo = new Map<string, BidNotice>();
+      for (const n of matched) {
+        const noKey = `${n.biz}-${n.no || n.key}`;
+        const prev = latestByNo.get(noKey);
+        if (!prev || Number(n.ord || 0) >= Number(prev.ord || 0)) latestByNo.set(noKey, n);
+      }
+      const deduped = Array.from(latestByNo.values()).filter((n) => !n.kind.includes('취소'));
       // 마감이 지난 공고는 뒤로 보내고, 아직 열려 있는 공고를 마감 임박 순으로 먼저 보여 준다.
       const nowTs = Date.now();
       const closedAt = (n: BidNotice) => {
