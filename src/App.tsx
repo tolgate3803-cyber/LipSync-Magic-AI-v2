@@ -3148,9 +3148,9 @@ export default function App() {
                       <Icon size={17} />
                     </div>
 
-                    <div className="flex flex-col text-left min-w-0">
+                    <div className="flex flex-col text-left min-w-0 flex-1">
                       <span className={cn(
-                        "text-xs font-bold tracking-tight truncate",
+                        "text-xs font-bold tracking-tight leading-tight break-keep",
                         isActive ? "text-[#FAF8F5]" : "text-[#2A2421]"
                       )}>
                         {cat.name}
@@ -3254,14 +3254,14 @@ export default function App() {
                     scrollPageToTop();
                   }}
                   className={cn(
-                    "min-h-[44px] py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all border select-none w-full",
+                    "min-h-[44px] py-2.5 px-2 sm:px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all border select-none w-full",
                     isActive
                       ? "bg-[#059669] text-white border-[#10B981] shadow-sm"
                       : "bg-[#FAF6EE] text-[#2A2421] hover:bg-[#F1E8D9] hover:text-[#1C1917] border-[#D8CFC0] shadow-sm"
                   )}
                 >
                   <Icon size={14} className={isActive ? "text-white shrink-0" : "shrink-0 text-[#047857]"} />
-                  <span className="truncate">{cat.name}</span>
+                  <span className="leading-tight break-keep">{cat.name}</span>
                 </button>
               );
             })}

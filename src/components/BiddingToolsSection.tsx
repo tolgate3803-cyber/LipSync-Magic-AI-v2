@@ -407,7 +407,8 @@ export default function BiddingToolsSection({
   const [keyDraft, setKeyDraft] = useState<string>('');
   const [keyOpen, setKeyOpen] = useState<boolean>(false);
   const [keyword, setKeyword] = useState<string>('건축');
-  const [bizType, setBizType] = useState<BizType>('all');
+  // '건축' 검색 시 용역(방과후·급식 등)이 섞이지 않도록 기본은 공사만 보여 준다. 전체/용역은 버튼으로 전환.
+  const [bizType, setBizType] = useState<BizType>('cnstwk');
   const [loading, setLoading] = useState<boolean>(false);
   const [noticeList, setNoticeList] = useState<BidNotice[]>([]);
   const [errorMessage, setErrorMessage] = useState<string>('');
@@ -596,7 +597,16 @@ export default function BiddingToolsSection({
         const result = await requestNotices(target, effectiveKey, keyword);
         collected.push(...result);
       }
-      const deduped = Array.from(new Map(collected.map((n) => [n.key, n])).values());
+      // 검색어가 있으면 공고명에 검색어(공백 기준 모든 단어)가 들어간 공고만 남긴다.
+      // (업스트림이 검색어를 무시하고 관계없는 공고를 섞어 보내는 경우에도 걸러낸다.)
+      const tokens = keyword.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const matched = tokens.length
+        ? collected.filter((n) => {
+            const name = n.name.replace(/\s+/g, '').toLowerCase();
+            return tokens.every((t) => name.includes(t.replace(/\s+/g, '')));
+          })
+        : collected;
+      const deduped = Array.from(new Map(matched.map((n) => [n.key, n])).values());
       // 마감이 지난 공고는 뒤로 보내고, 아직 열려 있는 공고를 마감 임박 순으로 먼저 보여 준다.
       const nowTs = Date.now();
       const closedAt = (n: BidNotice) => {

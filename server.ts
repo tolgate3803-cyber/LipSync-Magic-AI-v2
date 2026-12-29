@@ -492,24 +492,40 @@ function buildCanonicalBuildingInfo(parsed: any, aiInfo: any, prompt: string) {
 async function generateContentWithFallback(params: {
   contents: any;
   config?: any;
+  /** 시도할 모델 순서(기본: gemini-4-hydrogen → gemini-3.1-flash-lite) */
+  models?: string[];
+  /** 모델 한 번 호출에 허용할 최대 대기(ms). 넘기면 다음 모델로 넘어간다. */
+  timeoutMs?: number;
 }) {
   if (!hasGeminiApiKey()) {
     throw new Error("GEMINI_KEY_NOT_CONFIGURED");
   }
-  const models = ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
+  const { models: customModels, timeoutMs, ...genParams } = params;
+  const models = customModels && customModels.length ? customModels : ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
   let lastError = null;
   for (const model of models) {
+    let timer: ReturnType<typeof setTimeout> | null = null;
     try {
       console.log(`[Gemini] Attempting generateContent with model: ${model}`);
-      const response = await ai.models.generateContent({
-        ...params,
+      const request = ai.models.generateContent({
+        ...genParams,
         model,
       });
+      const response = timeoutMs
+        ? await Promise.race([
+            request,
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new Error(`GEMINI_TIMEOUT_${timeoutMs}ms`)), timeoutMs);
+            }),
+          ])
+        : await request;
       console.log(`[Gemini] Success with model: ${model}`);
       return response;
     } catch (err: any) {
       console.warn(`[Gemini] Model ${model} failed:`, err.message || err);
       lastError = err;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
   throw lastError;
@@ -556,6 +572,12 @@ const G2B_PROXY_ENDPOINTS: Record<string, string> = {
   cnstwk: "https://apis.data.go.kr/1230000/ad/BidPublicInfoService02/getBidPblancListInfoCnstwk02",
   servc: "https://apis.data.go.kr/1230000/ad/BidPublicInfoService02/getBidPblancListInfoServc02",
 };
+// 공고명(bidNtceNm) 검색은 검색조건용 오퍼레이션(PPSSrch)만 지원한다.
+// (목록 오퍼레이션 …Cnstwk02/…Servc02는 bidNtceNm 파라미터를 무시하고 전체 목록을 돌려준다.)
+const G2B_SEARCH_ENDPOINTS: Record<string, string> = {
+  cnstwk: "https://apis.data.go.kr/1230000/ad/BidPublicInfoService02/getBidPblancListInfoCnstwkPPSSrch02",
+  servc: "https://apis.data.go.kr/1230000/ad/BidPublicInfoService02/getBidPblancListInfoServcPPSSrch02",
+};
 
 // 프런트엔드가 "서버에 인증키가 준비돼 있는지"만 확인하는 경량 엔드포인트.
 // 키 값 자체는 어떤 형태로도 내려보내지 않는다.
@@ -569,8 +591,10 @@ app.get("/api/bids/status", (_req, res) => {
 
 app.get("/api/bids", async (req, res) => {
   analytics.event("bid_lookup");
-  const biz = String(req.query.biz || "cnstwk");
-  const endpoint = G2B_PROXY_ENDPOINTS[biz] || G2B_PROXY_ENDPOINTS.cnstwk;
+  const biz = String(req.query.biz || "cnstwk") === "servc" ? "servc" : "cnstwk";
+  const keyword = String(req.query.bidNtceNm || "").trim();
+  // 검색어가 있으면 검색조건용 오퍼레이션(공고명 필터 지원)으로, 없으면 목록 오퍼레이션으로 조회한다.
+  const endpoint = keyword ? G2B_SEARCH_ENDPOINTS[biz] : G2B_PROXY_ENDPOINTS[biz];
   const envKey = String(
     process.env.G2B_API_KEY || process.env.DATA_GO_KR_SERVICE_KEY || process.env.BID_API_KEY || ""
   ).trim();
@@ -851,6 +875,9 @@ Rules:
 - 사용자가 말하지 않은 값은 추측하지 말고 0으로 둔다.`
             }
           ],
+          // 간단한 사실 추출은 응답이 빠른 flash-lite를 먼저 쓰고, 실패/지연 시 hydrogen으로 넘어간다.
+          models: ["gemini-3.1-flash-lite", "gemini-4-hydrogen"],
+          timeoutMs: 15000,
           config: {
             responseMimeType: "application/json",
             responseSchema: {
