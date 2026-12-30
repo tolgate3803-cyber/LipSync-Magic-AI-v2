@@ -60,7 +60,7 @@ import IntroVideoSection from './components/IntroVideoSection';
 import PageNav, { scrollPageToTop } from './components/PageNav';
 import ExcelPaywallModal from './components/ExcelPaywallModal';
 import { getSavedExcelOrderId, saveExcelOrderId, getSavedCalcOrderId, saveCalcOrderId, getFreeCalcUsed, saveFreeCalcUsed } from './lib/excelOrder';
-import { PYEONHAN24_BANNER, capturePyeonhan24Referral, isPyeonhan24ReferralActive } from './lib/pyeonhan24';
+import { activePartner, capturePartnerReferral, type DiscountPartner } from './lib/pyeonhan24';
 import { ESTIMATE_DISCLAIMER } from './lib/disclaimer';
 
 interface EstimateItem {
@@ -235,14 +235,14 @@ export default function App() {
   // 첫 화면 「예시 30평으로 바로 해보기」 실행 후 히어로 카드 안에 보여 주는 견적 미리보기
   const [presetPreviewOpen, setPresetPreviewOpen] = useState<boolean>(false);
   // 편한24 전용 링크(?ref=pyeonhan24)로 들어왔을 때 화면 맨 위에 띄우는 20% 할인 안내
-  const [pyeonhan24Active, setPyeonhan24Active] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    capturePyeonhan24Referral();
-    return isPyeonhan24ReferralActive();
+  const [partner, setPartner] = useState<DiscountPartner | null>(() => {
+    if (typeof window === 'undefined') return null;
+    capturePartnerReferral();
+    return activePartner();
   });
   useEffect(() => {
-    capturePyeonhan24Referral();
-    setPyeonhan24Active(isPyeonhan24ReferralActive());
+    capturePartnerReferral();
+    setPartner(activePartner());
   }, []);
   
   // Custom briefing media player states
@@ -3251,20 +3251,20 @@ export default function App() {
       {/* ======================================================== */}
       <main className="flex-1 min-w-0 flex flex-col items-center relative z-10 w-full max-w-4xl mx-auto lg:max-w-none">
         {/* 🤝 편한24 제휴 전용 링크(?ref=pyeonhan24) 20% 할인 배너 */}
-        {pyeonhan24Active && (
+        {partner && (
           <div
-            id="pyeonhan24-banner"
+            id="partner-banner"
             className="w-full max-w-4xl mx-auto mb-3 rounded-2xl border border-[#FBBF24] bg-[#FEF3C7] px-3.5 py-2.5 text-left text-[#1C1917] shadow-sm flex items-start gap-2.5"
           >
             <span className="mt-0.5 shrink-0 rounded-md bg-[#F59E0B] px-2 py-0.5 text-[10px] font-extrabold text-[#1C1917]">
-              편한24
+              {partner.name}
             </span>
             <div className="min-w-0">
               <p className="text-[11.5px] sm:text-xs font-extrabold leading-snug text-[#1C1917]">
-                {PYEONHAN24_BANNER}
+                {partner.banner}
               </p>
               <p className="mt-0.5 text-[10.5px] sm:text-[11px] font-bold leading-snug text-[#6B4E00]">
-                맞춤 계산 10,000원 → 8,000원 · 엑셀 50,000원 → 40,000원 · 결제 화면에서 할인코드 PYEONHAN24 자동 입력됨
+                맞춤 계산 10,000원 → 8,000원 · 엑셀 50,000원 → 40,000원 · 결제 화면에서 할인코드 {partner.code} 자동 입력됨
               </p>
             </div>
           </div>

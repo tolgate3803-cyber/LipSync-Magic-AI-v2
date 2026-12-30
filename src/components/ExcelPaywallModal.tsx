@@ -16,16 +16,14 @@ import {
 import { ESTIMATE_DISCLAIMER } from "../lib/disclaimer";
 import {
   PYEONHAN24_ALREADY_USED_MESSAGE,
-  PYEONHAN24_BANNER,
-  PYEONHAN24_CODE,
-  PYEONHAN24_EXPIRED_MESSAGE,
   PYEONHAN24_INVALID_MESSAGE,
-  PYEONHAN24_REF,
-  hasStoredPyeonhan24Referral,
-  isPyeonhan24ReferralActive,
+  activePartner,
+  capturePartnerReferral,
   markPyeonhan24UsedLocally,
   normalizeDiscountInput,
+  partnerByCode,
   previewPyeonhan24Pricing,
+  storedPartner,
 } from "../lib/pyeonhan24";
 
 export type ExcelOrderInfo = {
@@ -186,8 +184,8 @@ export default function ExcelPaywallModal({
         if (data.valid) {
           setDiscountState({
             status: "applied",
-            code: data.code || PYEONHAN24_CODE,
-            message: data.message || PYEONHAN24_BANNER,
+            code: data.code || code,
+            message: data.message || partnerByCode(data.code || code)?.banner || "",
             originalAmount: data.originalAmount,
             discountAmount: data.discountAmount,
             finalAmount: data.finalAmount,
@@ -203,7 +201,7 @@ export default function ExcelPaywallModal({
             (data.reason === "already_used"
               ? PYEONHAN24_ALREADY_USED_MESSAGE
               : data.reason === "expired"
-                ? PYEONHAN24_EXPIRED_MESSAGE
+                ? partnerByCode(code)?.expiredMessage || PYEONHAN24_INVALID_MESSAGE
                 : PYEONHAN24_INVALID_MESSAGE),
         });
         return data;
@@ -275,13 +273,15 @@ export default function ExcelPaywallModal({
     setCopied("");
     approvedNotifiedRef.current = "";
     // 편한24 전용 링크(?ref=pyeonhan24)로 들어온 경우 할인코드를 미리 채우고 20% 할인 자동 적용 상태로 보여 준다.
-    if (isPyeonhan24ReferralActive()) {
+    capturePartnerReferral();
+    const partner = activePartner();
+    if (partner) {
       const preview = previewPyeonhan24Pricing(product.amount);
-      setDiscountInput(PYEONHAN24_CODE);
+      setDiscountInput(partner.code);
       setDiscountState({
         status: "applied",
-        code: PYEONHAN24_CODE,
-        message: PYEONHAN24_BANNER,
+        code: partner.code,
+        message: partner.banner,
         originalAmount: preview.originalAmount,
         discountAmount: preview.discountAmount,
         finalAmount: preview.finalAmount,
@@ -372,9 +372,9 @@ export default function ExcelPaywallModal({
       let discountCodeToSend = "";
       if (typedCode) {
         const check = await validateDiscount(typedCode, c);
-        if (check?.valid) discountCodeToSend = PYEONHAN24_CODE;
+        if (check?.valid) discountCodeToSend = check.code || typedCode;
       }
-      const referralCodeToSend = hasStoredPyeonhan24Referral() ? PYEONHAN24_REF : "";
+      const referralCodeToSend = storedPartner()?.ref || "";
       const res = await fetch("/api/excel-orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -408,8 +408,8 @@ export default function ExcelPaywallModal({
         markPyeonhan24UsedLocally();
         setDiscountState({
           status: "applied",
-          code: data.order.discountCode || PYEONHAN24_CODE,
-          message: PYEONHAN24_BANNER,
+          code: data.order.discountCode || "",
+          message: partnerByCode(data.order.discountCode || "")?.banner || "",
           originalAmount: data.order.originalAmount,
           discountAmount: data.order.discountAmount,
           finalAmount: data.order.finalAmount ?? data.order.amount,
@@ -417,7 +417,7 @@ export default function ExcelPaywallModal({
       } else if (data.discountRejected) {
         setDiscountState({
           status: "rejected",
-          code: data.discountRejected.code || PYEONHAN24_CODE,
+          code: data.discountRejected.code || "",
           message: data.discountRejected.message,
         });
       }
@@ -535,9 +535,9 @@ export default function ExcelPaywallModal({
                 {cardDiscounted ? (
                   <div className="mt-2 rounded-xl border border-[#F59E0B]/50 bg-[#FEF3C7] px-3 py-2 text-[11px] leading-relaxed text-[#3F2B00]">
                     <p className="font-extrabold text-[#92400E]">
-                      편한24 전용 20% 할인 적용 · -{formatWon(cardDiscount)} ({formatWon(cardOriginal)} → {formatWon(cardFinal)})
+                      {partnerByCode(order?.discountCode || discountState.code || "")?.name || "제휴"} 전용 20% 할인 적용 · -{formatWon(cardDiscount)} ({formatWon(cardOriginal)} → {formatWon(cardFinal)})
                     </p>
-                    <p className="mt-0.5 font-semibold">{PYEONHAN24_BANNER}</p>
+                    <p className="mt-0.5 font-semibold">{partnerByCode(order?.discountCode || discountState.code || "")?.banner || discountState.message || ""}</p>
                   </div>
                 ) : null}
                 <p className="mt-2 text-[11px] font-medium leading-relaxed text-[#5F574F]">
@@ -566,7 +566,7 @@ export default function ExcelPaywallModal({
                         void applyDiscountCode();
                       }
                     }}
-                    placeholder="할인코드 입력 (예: PYEONHAN24)"
+                    placeholder="할인코드 입력"
                     autoCapitalize="characters"
                     autoCorrect="off"
                     spellCheck={false}
@@ -585,11 +585,11 @@ export default function ExcelPaywallModal({
                   </button>
                 </div>
                 <p className="mt-1.5 text-[10.5px] font-medium leading-relaxed text-[#5F574F]">
-                  편한24 전용 할인코드 <strong className="text-[#1C1917]">PYEONHAN24</strong> · 첫 결제 통틀어 1회 20% 할인 (맞춤 계산 8,000원 · 엑셀 40,000원) · 2027.03.31 23:59까지
+                  제휴 전용 할인코드(편한24 <strong className="text-[#1C1917]">PYEONHAN24</strong> · 핀다구독 <strong className="text-[#1C1917]">PINDA24</strong>) · 첫 결제 통틀어 1회 20% 할인 (맞춤 계산 8,000원 · 엑셀 40,000원) · 2027.03.31 23:59까지
                 </p>
                 {discountState.status === "applied" ? (
                   <p className="mt-1.5 rounded-xl bg-[#E0F2E9] px-3 py-2 text-[11px] font-bold leading-relaxed text-[#064E3B]" data-testid="discount-applied-note">
-                    {PYEONHAN24_BANNER}
+                    {discountState.message || partnerByCode(discountState.code || "")?.banner || ""}
                   </p>
                 ) : null}
                 {discountState.status === "rejected" && discountState.message ? (

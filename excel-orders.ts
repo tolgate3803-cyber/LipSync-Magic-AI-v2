@@ -25,6 +25,8 @@
  * - 저장하는 개인정보는 신청자가 적은 이름·연락처(또는 이메일)·견적서 제목뿐입니다.
  *   접속 IP나 브라우저 정보는 저장하지 않습니다(무료 체험 1회 확인용 쿠키 제외).
  *
+ * 제휴 할인(편한24 2026-12-30 · 핀다구독 2026-12-30):
+ * - 핀다구독 전용 링크 https://jip.ojust.kr/?ref=pinda · 할인코드 PINDA24 (조건은 편한24와 동일)
  * 편한24 제휴(2026-12-30):
  * - 전용 링크 https://jip.ojust.kr/?ref=pyeonhan24 · 할인코드 PYEONHAN24 (대소문자 무시, 앞뒤 공백 제거)
  * - 첫 결제 20% 할인: 맞춤 계산 10,000원 → 8,000원 / 엑셀 50,000원 → 40,000원
@@ -85,19 +87,31 @@ export const CALC_DEPOSITOR_SUFFIX = EXCEL_PRODUCTS.calc.depositorSuffix;
 export const normalizeProductType = (value: unknown): ExcelProductType => (value === "calc" ? "calc" : "excel");
 export const productInfoOf = (type: ExcelProductType) => EXCEL_PRODUCTS[type];
 
-/* ── 편한24(PYEONHAN24) 제휴 할인 상수 ───────────────────────────── */
+/* ── 제휴 할인 상수 (편한24 PYEONHAN24 · 핀다구독 PINDA24) ────── */
 export const PYEONHAN24_CODE = "PYEONHAN24";
 export const PYEONHAN24_REF = "pyeonhan24";
+export const PINDA24_CODE = "PINDA24";
+export const PINDA_REF = "pinda";
 export const PYEONHAN24_DISCOUNT_RATE = 0.2;
 export const PYEONHAN24_COMMISSION_RATE = 0.2;
 export const PYEONHAN24_EXPIRES_AT = "2027-03-31T23:59:59+09:00";
 export const PYEONHAN24_EXPIRES_AT_MS = Date.parse(PYEONHAN24_EXPIRES_AT);
 export const PYEONHAN24_EXPIRES_LABEL = "2027.03.31 23:59";
 export const PYEONHAN24_NOTICE = "편한24 전용 20% 할인 자동 적용 (첫 결제 통틀어 1회 · ~2027.03.31)";
-export const PYEONHAN24_ALREADY_USED_MESSAGE = "이미 편한24 첫 결제 할인(통틀어 1회)을 사용하셨습니다.";
+export const PYEONHAN24_ALREADY_USED_MESSAGE = "이미 첫 결제 할인(통틀어 1회)을 사용하셨습니다.";
 export const PYEONHAN24_EXPIRED_MESSAGE = "편한24 할인코드(PYEONHAN24)는 2027년 3월 31일 23:59에 종료되었습니다.";
-export const PYEONHAN24_INVALID_MESSAGE = "할인코드가 올바르지 않습니다. 편한24 전용 할인코드는 PYEONHAN24 입니다.";
+export const PYEONHAN24_INVALID_MESSAGE = "할인코드가 올바르지 않습니다.";
 export const PYEONHAN24_EMPTY_MESSAGE = "할인코드를 입력해 주세요.";
+
+export type DiscountPartner = { key: string; name: string; code: string; ref: string; notice: string; expiredMessage: string };
+export const DISCOUNT_PARTNERS: DiscountPartner[] = [
+  { key: "pyeonhan24", name: "편한24", code: PYEONHAN24_CODE, ref: PYEONHAN24_REF, notice: PYEONHAN24_NOTICE, expiredMessage: PYEONHAN24_EXPIRED_MESSAGE },
+  { key: "pinda", name: "핀다구독", code: PINDA24_CODE, ref: PINDA_REF,
+    notice: "핀다구독 전용 20% 할인 자동 적용 (첫 결제 통틀어 1회 · ~2027.03.31)",
+    expiredMessage: "핀다구독 할인코드(PINDA24)는 2027년 3월 31일 23:59에 종료되었습니다." },
+];
+export const partnerByCode = (code: string) => DISCOUNT_PARTNERS.find((x) => x.code === code) || null;
+export const partnerByRef = (ref: string) => DISCOUNT_PARTNERS.find((x) => x.ref === ref) || null;
 
 export const EXCEL_ORDER_STATUSES = ["pending", "approved", "rejected"] as const;
 export type ExcelOrderStatus = (typeof EXCEL_ORDER_STATUSES)[number];
@@ -124,9 +138,9 @@ export type ExcelOrder = {
   discountAmount: number;
   /** 할인 후 최종 결제 금액(원) */
   finalAmount: number;
-  /** 적용된 할인코드 — "PYEONHAN24" | "" */
+  /** 적용된 할인코드 — "PYEONHAN24" | "PINDA24" | "" */
   discountCode: string;
-  /** 전용 링크로 들어온 유입 코드 — "pyeonhan24" | "" */
+  /** 전용 링크로 들어온 유입 코드 — "pyeonhan24" | "pinda" | "" */
   referralCode: string;
   /** 편한24 소개 수수료(원) — finalAmount 의 20% (calc 1,600 / excel 8,000), 할인 미적용 시 0 */
   commissionAmount: number;
@@ -190,13 +204,13 @@ export function normalizeContactKey(value: unknown): string {
 }
 
 /** 편한24 20% 할인 금액 계산 — 서버가 상품 정가에서 직접 계산한다. */
-export function computePyeonhan24Pricing(productType: ExcelProductType): Pyeonhan24Pricing {
+export function computePartnerPricing(productType: ExcelProductType, partner: DiscountPartner): Pyeonhan24Pricing {
   const originalAmount = EXCEL_PRODUCTS[productType].amount;
   const discountAmount = Math.round(originalAmount * PYEONHAN24_DISCOUNT_RATE);
   const finalAmount = originalAmount - discountAmount;
   const commissionAmount = Math.round(finalAmount * PYEONHAN24_COMMISSION_RATE);
   return {
-    code: PYEONHAN24_CODE,
+    code: partner.code,
     originalAmount,
     discountRate: 20,
     discountAmount,
@@ -205,6 +219,10 @@ export function computePyeonhan24Pricing(productType: ExcelProductType): Pyeonha
     expiresAt: PYEONHAN24_EXPIRES_AT,
     expiresLabel: PYEONHAN24_EXPIRES_LABEL,
   };
+}
+
+export function computePyeonhan24Pricing(productType: ExcelProductType): Pyeonhan24Pricing {
+  return computePartnerPricing(productType, DISCOUNT_PARTNERS[0]);
 }
 
 /** 2027-03-31 23:59:59 KST 이전인지 */
@@ -223,7 +241,7 @@ export function hasPyeonhan24BeenUsed(
   return orders.some((o) => {
     if (!o || o.id === excludeOrderId) return false;
     if (o.status === "rejected") return false;
-    if (normalizeDiscountCode(o.discountCode) !== PYEONHAN24_CODE) return false;
+    if (!partnerByCode(normalizeDiscountCode(o.discountCode))) return false;
     return normalizeContactKey(o.contact) === key;
   });
 }
@@ -269,21 +287,22 @@ export function validateDiscountCodeAgainstOrders(
   if (!code) {
     return { ...base, valid: false, reason: "not_provided", message: PYEONHAN24_EMPTY_MESSAGE };
   }
-  if (code !== PYEONHAN24_CODE) {
+  const partner = partnerByCode(code);
+  if (!partner) {
     return { ...base, valid: false, reason: "unknown_code", message: PYEONHAN24_INVALID_MESSAGE };
   }
   if (!isPyeonhan24Active(nowMs)) {
-    return { ...base, valid: false, reason: "expired", message: PYEONHAN24_EXPIRED_MESSAGE };
+    return { ...base, valid: false, reason: "expired", message: partner.expiredMessage };
   }
   if (hasPyeonhan24BeenUsed(orders, contact)) {
     return { ...base, valid: false, reason: "already_used", message: PYEONHAN24_ALREADY_USED_MESSAGE };
   }
-  const pricing = computePyeonhan24Pricing(productType);
+  const pricing = computePartnerPricing(productType, partner);
   return {
     ok: true,
     valid: true,
-    code: PYEONHAN24_CODE,
-    message: `${PYEONHAN24_NOTICE} — ${pricing.originalAmount.toLocaleString("ko-KR")}원 → ${pricing.finalAmount.toLocaleString("ko-KR")}원 (${pricing.discountAmount.toLocaleString("ko-KR")}원 할인)`,
+    code: partner.code,
+    message: `${partner.notice} — ${pricing.originalAmount.toLocaleString("ko-KR")}원 → ${pricing.finalAmount.toLocaleString("ko-KR")}원 (${pricing.discountAmount.toLocaleString("ko-KR")}원 할인)`,
     productType,
     originalAmount: pricing.originalAmount,
     discountRate: pricing.discountRate,
@@ -397,16 +416,17 @@ export function registerExcelOrders(
     const productType = normalizeProductType(row?.productType);
     const product = EXCEL_PRODUCTS[productType];
     // 편한24 할인 필드 — 할인코드가 PYEONHAN24 면 정가·할인·수수료를 상품 정가 기준으로 다시 계산한다.
-    const discountCode = normalizeDiscountCode(row?.discountCode) === PYEONHAN24_CODE ? PYEONHAN24_CODE : "";
+    const partner = partnerByCode(normalizeDiscountCode(row?.discountCode));
+    const discountCode = partner ? partner.code : "";
     const referralCode = normalizeReferralCode(row?.referralCode);
-    const pricing = computePyeonhan24Pricing(productType);
+    const pricing = computePartnerPricing(productType, partner || DISCOUNT_PARTNERS[0]);
     const storedOriginal = Math.round(Number(row?.originalAmount));
     const storedFinal = Math.round(Number(row?.finalAmount));
     let originalAmount = product.amount;
     let discountAmount = 0;
     let finalAmount = product.amount;
     let commissionAmount = 0;
-    if (discountCode === PYEONHAN24_CODE) {
+    if (discountCode) {
       originalAmount = pricing.originalAmount;
       discountAmount = pricing.discountAmount;
       finalAmount = pricing.finalAmount;
@@ -704,8 +724,8 @@ export function registerExcelOrders(
     // 직접 입력한 할인코드가 있으면 그 코드를 쓴다. 모르는 코드는 주문을 받지 않는다.
     const referralCode = normalizeReferralCode(body.referralCode);
     const typedCode = normalizeDiscountCode(body.discountCode);
-    const requestedCode = typedCode || (referralCode === PYEONHAN24_REF ? PYEONHAN24_CODE : "");
-    if (typedCode && typedCode !== PYEONHAN24_CODE) {
+    const requestedCode = typedCode || (partnerByRef(referralCode)?.code ?? "");
+    if (typedCode && !partnerByCode(typedCode)) {
       res.status(400).json({ ok: false, error: PYEONHAN24_INVALID_MESSAGE });
       return;
     }
@@ -714,7 +734,7 @@ export function registerExcelOrders(
     if (requestedCode) {
       const check = validateDiscountCodeAgainstOrders(requestedCode, productType, items, contact);
       if (check.valid) {
-        appliedPricing = computePyeonhan24Pricing(productType);
+        appliedPricing = computePartnerPricing(productType, partnerByCode(requestedCode)!);
       } else {
         discountRejected = {
           code: requestedCode,
@@ -738,7 +758,7 @@ export function registerExcelOrders(
       originalAmount: appliedPricing ? appliedPricing.originalAmount : product.amount,
       discountAmount: appliedPricing ? appliedPricing.discountAmount : 0,
       finalAmount: appliedPricing ? appliedPricing.finalAmount : product.amount,
-      discountCode: appliedPricing ? PYEONHAN24_CODE : "",
+      discountCode: appliedPricing ? appliedPricing.code : "",
       referralCode,
       commissionAmount: appliedPricing ? appliedPricing.commissionAmount : 0,
       status: "pending",
@@ -751,7 +771,7 @@ export function registerExcelOrders(
     items.push(row);
     if (items.length > LIMIT) items = items.slice(-LIMIT);
     options.event?.(productType === "calc" ? "calc_order_create" : "excel_order_create");
-    if (appliedPricing) options.event?.("pyeonhan24_order_create");
+    if (appliedPricing) options.event?.(appliedPricing.code === PINDA24_CODE ? "pinda_order_create" : "pyeonhan24_order_create");
     await persist();
     res.json({
       ok: true,
@@ -826,6 +846,12 @@ export function registerExcelOrders(
           calc: computePyeonhan24Pricing("calc"),
           excel: computePyeonhan24Pricing("excel"),
         },
+      },
+      pinda: {
+        code: PINDA24_CODE, ref: PINDA_REF, discountRate: 20, commissionRate: 20,
+        expiresAt: PYEONHAN24_EXPIRES_AT, expiresLabel: PYEONHAN24_EXPIRES_LABEL,
+        notice: DISCOUNT_PARTNERS[1].notice,
+        pricing: { calc: computePartnerPricing("calc", DISCOUNT_PARTNERS[1]), excel: computePartnerPricing("excel", DISCOUNT_PARTNERS[1]) },
       },
       items: [...items].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)),
       storage,

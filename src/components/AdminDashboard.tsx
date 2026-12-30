@@ -1033,7 +1033,7 @@ export default function AdminDashboard({
 
   // 🤝 편한24 제휴 실적 — 할인 주문·할인액·소개 수수료(20%) 집계 (취소 주문은 정산 제외)
   const pyeonhanOrders = excelOrders.filter(
-    (o) => o.discountCode === "PYEONHAN24" || o.referralCode === "pyeonhan24" || (o.discountAmount || 0) > 0,
+    (o) => o.discountCode === "PYEONHAN24" || o.referralCode === "pyeonhan24",
   );
   const pyeonhanApproved = pyeonhanOrders.filter((o) => o.status === "approved");
   const pyeonhanPending = pyeonhanOrders.filter((o) => o.status === "pending");
@@ -1044,6 +1044,14 @@ export default function AdminDashboard({
   const pyeonhanDiscountSum = sumOrdersBy(pyeonhanActive, (o) => o.discountAmount);
   const pyeonhanCommissionApproved = sumOrdersBy(pyeonhanApproved, (o) => o.commissionAmount);
   const pyeonhanCommissionPending = sumOrdersBy(pyeonhanPending, (o) => o.commissionAmount);
+  const pindaOrders = excelOrders.filter((o) => o.discountCode === "PINDA24" || o.referralCode === "pinda");
+  const pindaApproved = pindaOrders.filter((o) => o.status === "approved");
+  const pindaPending = pindaOrders.filter((o) => o.status === "pending");
+  const pindaRejected = pindaOrders.filter((o) => o.status === "rejected");
+  const pindaActive = pindaOrders.filter((o) => o.status !== "rejected");
+  const pindaDiscountSum = sumOrdersBy(pindaActive, (o) => o.discountAmount);
+  const pindaCommissionApproved = sumOrdersBy(pindaApproved, (o) => o.commissionAmount);
+  const pindaCommissionPending = sumOrdersBy(pindaPending, (o) => o.commissionAmount);
 
   if (phase === "checking") {
     return (
@@ -1554,6 +1562,9 @@ export default function AdminDashboard({
                   : ""}
                 {pyeonhanOrders.length === 0 ? " — 아직 편한24 유입 주문이 없습니다." : ""}
               </div>
+              <div className="mt-2 rounded-2xl border border-[#F59E0B]/50 bg-[#FEF3C7]/60 px-3.5 py-2.5 text-[12px] font-semibold leading-relaxed text-[#3F3A33]" data-testid="pinda-admin-summary">
+                🤝 <strong className="text-[#92400E]">핀다구독 제휴(첫 결제 20% 할인 · 코드 PINDA24)</strong> — 할인 주문 {pindaOrders.filter((o) => (o.discountAmount || 0) > 0).length}건 (승인 {pindaApproved.filter((o) => (o.discountAmount || 0) > 0).length} · 대기 {pindaPending.filter((o) => (o.discountAmount || 0) > 0).length}{pindaRejected.filter((o) => (o.discountAmount || 0) > 0).length > 0 ? ` · 취소 ${pindaRejected.filter((o) => (o.discountAmount || 0) > 0).length}` : ""}) · 할인 합계 {pindaDiscountSum.toLocaleString("ko-KR")}원 · <strong className="text-[#92400E]">정산 수수료(승인) {pindaCommissionApproved.toLocaleString("ko-KR")}원</strong>{pindaPending.length > 0 ? ` (입금 확인 대기 포함 ${(pindaCommissionApproved + pindaCommissionPending).toLocaleString("ko-KR")}원)` : ""}{pindaOrders.length === 0 ? " — 아직 핀다구독 유입 주문이 없습니다." : ""}
+              </div>
               {excelOrdersError ? (
                 <p className="mt-2 rounded-xl bg-[#FDECEC] px-3 py-2 text-[12.5px] font-semibold text-[#B3261E]">
                   {excelOrdersError}
@@ -1599,12 +1610,12 @@ export default function AdminDashboard({
                             </span>
                             {(order.discountAmount || 0) > 0 ? (
                               <span className="ml-1.5 inline-block rounded border border-[#F59E0B]/50 bg-[#FEF3C7] px-1.5 py-0.5 text-[10.5px] font-extrabold text-[#92400E]">
-                                편한24 20% 할인 · 정가 {(order.originalAmount ?? order.amount).toLocaleString("ko-KR")}원 → 결제{" "}
+                                {order.discountCode === "PINDA24" ? "핀다구독" : "편한24"} 20% 할인 · 정가 {(order.originalAmount ?? order.amount).toLocaleString("ko-KR")}원 → 결제{" "}
                                 {(order.finalAmount ?? order.amount).toLocaleString("ko-KR")}원 (-{(order.discountAmount || 0).toLocaleString("ko-KR")}원)
                               </span>
-                            ) : order.referralCode === "pyeonhan24" ? (
+                            ) : order.referralCode ? (
                               <span className="ml-1.5 inline-block rounded border border-[#D8CFC0] bg-[#F3EEE3] px-1.5 py-0.5 text-[10.5px] font-extrabold text-[#5B554C]">
-                                편한24 링크 유입 (할인 미적용)
+                                {order.referralCode === "pinda" ? "핀다구독" : "편한24"} 링크 유입 (할인 미적용)
                               </span>
                             ) : null}
                           </p>
@@ -1638,9 +1649,9 @@ export default function AdminDashboard({
                             ? `${order.downloadCount}회 · 마지막 ${new Date(order.lastDownloadedAt).toLocaleString("ko-KR", { hour12: false })}`
                             : "아직 없음"}
                         </p>
-                        {order.discountCode === "PYEONHAN24" || order.referralCode ? (
+                        {order.discountCode || order.referralCode ? (
                           <p>
-                            <span className="font-bold text-[#6B6459]">편한24</span>{" "}
+                            <span className="font-bold text-[#6B6459]">{order.discountCode === "PINDA24" || order.referralCode === "pinda" ? "핀다구독" : "편한24"}</span>{" "}
                             할인코드 {order.discountCode || "-"} · 유입 {order.referralCode || "-"} · 소개 수수료{" "}
                             <strong className="text-[#92400E]">{(order.commissionAmount || 0).toLocaleString("ko-KR")}원</strong>
                             {order.status === "approved"
