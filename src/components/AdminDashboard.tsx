@@ -1031,27 +1031,32 @@ export default function AdminDashboard({
     : "";
   const splitDateLabel = splitDate ? dateLabel(splitDate) : "";
 
-  // 🤝 편한24 제휴 실적 — 할인 주문·할인액·소개 수수료(20%) 집계 (취소 주문은 정산 제외)
-  const pyeonhanOrders = excelOrders.filter(
-    (o) => o.discountCode === "PYEONHAN24" || o.referralCode === "pyeonhan24",
-  );
-  const pyeonhanApproved = pyeonhanOrders.filter((o) => o.status === "approved");
-  const pyeonhanPending = pyeonhanOrders.filter((o) => o.status === "pending");
-  const pyeonhanRejected = pyeonhanOrders.filter((o) => o.status === "rejected");
-  const pyeonhanActive = pyeonhanOrders.filter((o) => o.status !== "rejected");
+  // 🤝 제휴 실적 — 편한24·핀다구독 할인 주문·할인액·소개 수수료(20%) 집계 (취소 주문은 정산 제외)
+  const AFFILIATE_VIEW = [
+    { key: "pyeonhan24", label: "편한24", code: "PYEONHAN24", ref: "pyeonhan24", testId: "pyeonhan24-admin-summary" },
+    { key: "pinda24", label: "핀다구독", code: "PINDA24", ref: "pinda24", testId: "pinda24-admin-summary" },
+  ] as const;
   const sumOrdersBy = (rows: ExcelOrder[], pick: (o: ExcelOrder) => number | undefined) =>
     rows.reduce((sum, o) => sum + (Number(pick(o)) || 0), 0);
-  const pyeonhanDiscountSum = sumOrdersBy(pyeonhanActive, (o) => o.discountAmount);
-  const pyeonhanCommissionApproved = sumOrdersBy(pyeonhanApproved, (o) => o.commissionAmount);
-  const pyeonhanCommissionPending = sumOrdersBy(pyeonhanPending, (o) => o.commissionAmount);
-  const pindaOrders = excelOrders.filter((o) => o.discountCode === "PINDA24" || o.referralCode === "pinda");
-  const pindaApproved = pindaOrders.filter((o) => o.status === "approved");
-  const pindaPending = pindaOrders.filter((o) => o.status === "pending");
-  const pindaRejected = pindaOrders.filter((o) => o.status === "rejected");
-  const pindaActive = pindaOrders.filter((o) => o.status !== "rejected");
-  const pindaDiscountSum = sumOrdersBy(pindaActive, (o) => o.discountAmount);
-  const pindaCommissionApproved = sumOrdersBy(pindaApproved, (o) => o.commissionAmount);
-  const pindaCommissionPending = sumOrdersBy(pindaPending, (o) => o.commissionAmount);
+  const affiliateStats = AFFILIATE_VIEW.map((info) => {
+    const orders = excelOrders.filter((o) => o.discountCode === info.code || o.referralCode === info.ref);
+    const approved = orders.filter((o) => o.status === "approved");
+    const pending = orders.filter((o) => o.status === "pending");
+    const rejected = orders.filter((o) => o.status === "rejected");
+    const active = orders.filter((o) => o.status !== "rejected");
+    return {
+      ...info,
+      orders,
+      approved,
+      pending,
+      rejected,
+      discountSum: sumOrdersBy(active, (o) => o.discountAmount),
+      commissionApproved: sumOrdersBy(approved, (o) => o.commissionAmount),
+      commissionPending: sumOrdersBy(pending, (o) => o.commissionAmount),
+    };
+  });
+  const orderAffiliateOf = (o: ExcelOrder) =>
+    AFFILIATE_VIEW.find((v) => o.discountCode === v.code) || AFFILIATE_VIEW.find((v) => o.referralCode === v.ref) || null;
 
   if (phase === "checking") {
     return (
@@ -1543,28 +1548,28 @@ export default function AdminDashboard({
                 입금 계좌: 국민은행 666202-01-980099 (예금주 김상술). 입금을 확인하면 [입금 확인 · 승인]을 눌러 주세요.
                 승인된 엑셀(50,000원) 주문번호로만 엑셀 다운로드가 열리며, 엑셀 승인 주문은 화면 맞춤 계산도 함께 이용할 수 있습니다.
               </p>
-              <div
-                className="mt-2 rounded-2xl border border-[#F59E0B]/50 bg-[#FEF3C7]/60 px-3.5 py-2.5 text-[12px] font-semibold leading-relaxed text-[#3F3A33]"
-                data-testid="pyeonhan24-admin-summary"
-              >
-                🤝 <strong className="text-[#92400E]">편한24 제휴(첫 결제 20% 할인 · 코드 PYEONHAN24)</strong> — 할인 주문 {
-                  pyeonhanOrders.filter((o) => (o.discountAmount || 0) > 0).length
-                }건 (승인 {pyeonhanApproved.filter((o) => (o.discountAmount || 0) > 0).length} · 대기 {
-                  pyeonhanPending.filter((o) => (o.discountAmount || 0) > 0).length
-                }{
-                  pyeonhanRejected.filter((o) => (o.discountAmount || 0) > 0).length > 0
-                    ? ` · 취소 ${pyeonhanRejected.filter((o) => (o.discountAmount || 0) > 0).length}`
-                    : ""
-                }) · 할인 합계 {pyeonhanDiscountSum.toLocaleString("ko-KR")}원 · 
-                <strong className="text-[#92400E]">정산 수수료(승인) {pyeonhanCommissionApproved.toLocaleString("ko-KR")}원</strong>
-                {pyeonhanPending.length > 0
-                  ? ` (입금 확인 대기 포함 ${(pyeonhanCommissionApproved + pyeonhanCommissionPending).toLocaleString("ko-KR")}원)`
-                  : ""}
-                {pyeonhanOrders.length === 0 ? " — 아직 편한24 유입 주문이 없습니다." : ""}
-              </div>
-              <div className="mt-2 rounded-2xl border border-[#F59E0B]/50 bg-[#FEF3C7]/60 px-3.5 py-2.5 text-[12px] font-semibold leading-relaxed text-[#3F3A33]" data-testid="pinda-admin-summary">
-                🤝 <strong className="text-[#92400E]">핀다구독 제휴(첫 결제 20% 할인 · 코드 PINDA24)</strong> — 할인 주문 {pindaOrders.filter((o) => (o.discountAmount || 0) > 0).length}건 (승인 {pindaApproved.filter((o) => (o.discountAmount || 0) > 0).length} · 대기 {pindaPending.filter((o) => (o.discountAmount || 0) > 0).length}{pindaRejected.filter((o) => (o.discountAmount || 0) > 0).length > 0 ? ` · 취소 ${pindaRejected.filter((o) => (o.discountAmount || 0) > 0).length}` : ""}) · 할인 합계 {pindaDiscountSum.toLocaleString("ko-KR")}원 · <strong className="text-[#92400E]">정산 수수료(승인) {pindaCommissionApproved.toLocaleString("ko-KR")}원</strong>{pindaPending.length > 0 ? ` (입금 확인 대기 포함 ${(pindaCommissionApproved + pindaCommissionPending).toLocaleString("ko-KR")}원)` : ""}{pindaOrders.length === 0 ? " — 아직 핀다구독 유입 주문이 없습니다." : ""}
-              </div>
+              {affiliateStats.map((stat) => (
+                <div
+                  key={stat.key}
+                  className="mt-2 rounded-2xl border border-[#F59E0B]/50 bg-[#FEF3C7]/60 px-3.5 py-2.5 text-[12px] font-semibold leading-relaxed text-[#3F3A33]"
+                  data-testid={stat.testId}
+                >
+                  🤝 <strong className="text-[#92400E]">{stat.label} 제휴(첫 결제 20% 할인 · 코드 {stat.code})</strong> — 할인 주문 {
+                    stat.orders.filter((o) => (o.discountAmount || 0) > 0).length
+                  }건 (승인 {stat.approved.filter((o) => (o.discountAmount || 0) > 0).length} · 대기 {
+                    stat.pending.filter((o) => (o.discountAmount || 0) > 0).length
+                  }{
+                    stat.rejected.filter((o) => (o.discountAmount || 0) > 0).length > 0
+                      ? ` · 취소 ${stat.rejected.filter((o) => (o.discountAmount || 0) > 0).length}`
+                      : ""
+                  }) · 할인 합계 {stat.discountSum.toLocaleString("ko-KR")}원 · 
+                  <strong className="text-[#92400E]">정산 수수료(승인) {stat.commissionApproved.toLocaleString("ko-KR")}원</strong>
+                  {stat.pending.length > 0
+                    ? ` (입금 확인 대기 포함 ${(stat.commissionApproved + stat.commissionPending).toLocaleString("ko-KR")}원)`
+                    : ""}
+                  {stat.orders.length === 0 ? ` — 아직 ${stat.label} 유입 주문이 없습니다.` : ""}
+                </div>
+              ))}
               {excelOrdersError ? (
                 <p className="mt-2 rounded-xl bg-[#FDECEC] px-3 py-2 text-[12.5px] font-semibold text-[#B3261E]">
                   {excelOrdersError}
@@ -1610,12 +1615,12 @@ export default function AdminDashboard({
                             </span>
                             {(order.discountAmount || 0) > 0 ? (
                               <span className="ml-1.5 inline-block rounded border border-[#F59E0B]/50 bg-[#FEF3C7] px-1.5 py-0.5 text-[10.5px] font-extrabold text-[#92400E]">
-                                {order.discountCode === "PINDA24" ? "핀다구독" : "편한24"} 20% 할인 · 정가 {(order.originalAmount ?? order.amount).toLocaleString("ko-KR")}원 → 결제{" "}
+                                {orderAffiliateOf(order)?.label || "제휴"} 20% 할인 · 정가 {(order.originalAmount ?? order.amount).toLocaleString("ko-KR")}원 → 결제{" "}
                                 {(order.finalAmount ?? order.amount).toLocaleString("ko-KR")}원 (-{(order.discountAmount || 0).toLocaleString("ko-KR")}원)
                               </span>
-                            ) : order.referralCode ? (
+                            ) : orderAffiliateOf(order) ? (
                               <span className="ml-1.5 inline-block rounded border border-[#D8CFC0] bg-[#F3EEE3] px-1.5 py-0.5 text-[10.5px] font-extrabold text-[#5B554C]">
-                                {order.referralCode === "pinda" ? "핀다구독" : "편한24"} 링크 유입 (할인 미적용)
+                                {orderAffiliateOf(order)?.label} 링크 유입 (할인 미적용)
                               </span>
                             ) : null}
                           </p>
@@ -1649,9 +1654,9 @@ export default function AdminDashboard({
                             ? `${order.downloadCount}회 · 마지막 ${new Date(order.lastDownloadedAt).toLocaleString("ko-KR", { hour12: false })}`
                             : "아직 없음"}
                         </p>
-                        {order.discountCode || order.referralCode ? (
+                        {orderAffiliateOf(order) ? (
                           <p>
-                            <span className="font-bold text-[#6B6459]">{order.discountCode === "PINDA24" || order.referralCode === "pinda" ? "핀다구독" : "편한24"}</span>{" "}
+                            <span className="font-bold text-[#6B6459]">{orderAffiliateOf(order)?.label}</span>{" "}
                             할인코드 {order.discountCode || "-"} · 유입 {order.referralCode || "-"} · 소개 수수료{" "}
                             <strong className="text-[#92400E]">{(order.commissionAmount || 0).toLocaleString("ko-KR")}원</strong>
                             {order.status === "approved"

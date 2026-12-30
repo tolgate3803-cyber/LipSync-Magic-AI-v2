@@ -25,10 +25,12 @@
  * - 저장하는 개인정보는 신청자가 적은 이름·연락처(또는 이메일)·견적서 제목뿐입니다.
  *   접속 IP나 브라우저 정보는 저장하지 않습니다(무료 체험 1회 확인용 쿠키 제외).
  *
- * 제휴 할인(편한24 2026-12-30 · 핀다구독 2026-12-30):
- * - 핀다구독 전용 링크 https://jip.ojust.kr/?ref=pinda · 할인코드 PINDA24 (조건은 편한24와 동일)
  * 편한24 제휴(2026-12-30):
  * - 전용 링크 https://jip.ojust.kr/?ref=pyeonhan24 · 할인코드 PYEONHAN24 (대소문자 무시, 앞뒤 공백 제거)
+ *
+ * 핀다구독 제휴(2026-12-30):
+ * - 전용 링크 https://jip.ojust.kr/?ref=pinda24 (예전 링크 ?ref=pinda 도 같은 파트너로 인정) · 할인코드 PINDA24
+ * - 편한24와 같은 조건(첫 결제 20% · ~2027.03.31)이고, 사용 횟수는 할인코드(제휴)별로 따로 센다.
  * - 첫 결제 20% 할인: 맞춤 계산 10,000원 → 8,000원 / 엑셀 50,000원 → 40,000원
  * - 유효기간: 2027-03-31 23:59:59 KST 까지
  * - 두 상품을 통틀어 같은 연락처(전화번호·이메일)에 1회만 — 취소(rejected) 주문은 사용 횟수에서 제외
@@ -87,31 +89,89 @@ export const CALC_DEPOSITOR_SUFFIX = EXCEL_PRODUCTS.calc.depositorSuffix;
 export const normalizeProductType = (value: unknown): ExcelProductType => (value === "calc" ? "calc" : "excel");
 export const productInfoOf = (type: ExcelProductType) => EXCEL_PRODUCTS[type];
 
-/* ── 제휴 할인 상수 (편한24 PYEONHAN24 · 핀다구독 PINDA24) ────── */
+/* ── 제휴 할인 공통 상수 (편한24 · 핀다구독) ───────────────────────── */
+export const AFFILIATE_DISCOUNT_RATE = 0.2;
+export const AFFILIATE_COMMISSION_RATE = 0.2;
+export const AFFILIATE_EXPIRES_AT = "2027-03-31T23:59:59+09:00";
+export const AFFILIATE_EXPIRES_AT_MS = Date.parse(AFFILIATE_EXPIRES_AT);
+export const AFFILIATE_EXPIRES_LABEL = "2027.03.31 23:59";
+export const AFFILIATE_EMPTY_MESSAGE = "할인코드를 입력해 주세요.";
+export const AFFILIATE_INVALID_MESSAGE =
+  "할인코드가 올바르지 않습니다. 사용 가능한 할인코드는 PYEONHAN24(편한24) · PINDA24(핀다구독) 입니다.";
+
+/* ── 편한24(PYEONHAN24) 제휴 할인 상수 ───────────────────────────── */
 export const PYEONHAN24_CODE = "PYEONHAN24";
 export const PYEONHAN24_REF = "pyeonhan24";
-export const PINDA24_CODE = "PINDA24";
-export const PINDA_REF = "pinda";
-export const PYEONHAN24_DISCOUNT_RATE = 0.2;
-export const PYEONHAN24_COMMISSION_RATE = 0.2;
-export const PYEONHAN24_EXPIRES_AT = "2027-03-31T23:59:59+09:00";
-export const PYEONHAN24_EXPIRES_AT_MS = Date.parse(PYEONHAN24_EXPIRES_AT);
-export const PYEONHAN24_EXPIRES_LABEL = "2027.03.31 23:59";
+export const PYEONHAN24_DISCOUNT_RATE = AFFILIATE_DISCOUNT_RATE;
+export const PYEONHAN24_COMMISSION_RATE = AFFILIATE_COMMISSION_RATE;
+export const PYEONHAN24_EXPIRES_AT = AFFILIATE_EXPIRES_AT;
+export const PYEONHAN24_EXPIRES_AT_MS = AFFILIATE_EXPIRES_AT_MS;
+export const PYEONHAN24_EXPIRES_LABEL = AFFILIATE_EXPIRES_LABEL;
 export const PYEONHAN24_NOTICE = "편한24 전용 20% 할인 자동 적용 (첫 결제 통틀어 1회 · ~2027.03.31)";
-export const PYEONHAN24_ALREADY_USED_MESSAGE = "이미 첫 결제 할인(통틀어 1회)을 사용하셨습니다.";
+export const PYEONHAN24_ALREADY_USED_MESSAGE = "이미 편한24 첫 결제 할인(통틀어 1회)을 사용하셨습니다.";
 export const PYEONHAN24_EXPIRED_MESSAGE = "편한24 할인코드(PYEONHAN24)는 2027년 3월 31일 23:59에 종료되었습니다.";
-export const PYEONHAN24_INVALID_MESSAGE = "할인코드가 올바르지 않습니다.";
-export const PYEONHAN24_EMPTY_MESSAGE = "할인코드를 입력해 주세요.";
+export const PYEONHAN24_INVALID_MESSAGE = AFFILIATE_INVALID_MESSAGE;
+export const PYEONHAN24_EMPTY_MESSAGE = AFFILIATE_EMPTY_MESSAGE;
 
-export type DiscountPartner = { key: string; name: string; code: string; ref: string; notice: string; expiredMessage: string };
-export const DISCOUNT_PARTNERS: DiscountPartner[] = [
-  { key: "pyeonhan24", name: "편한24", code: PYEONHAN24_CODE, ref: PYEONHAN24_REF, notice: PYEONHAN24_NOTICE, expiredMessage: PYEONHAN24_EXPIRED_MESSAGE },
-  { key: "pinda", name: "핀다구독", code: PINDA24_CODE, ref: PINDA_REF,
-    notice: "핀다구독 전용 20% 할인 자동 적용 (첫 결제 통틀어 1회 · ~2027.03.31)",
-    expiredMessage: "핀다구독 할인코드(PINDA24)는 2027년 3월 31일 23:59에 종료되었습니다." },
+/* ── 핀다구독(PINDA24) 제휴 할인 상수 ───────────────────────────── */
+export const PINDA24_CODE = "PINDA24";
+export const PINDA24_REF = "pinda24";
+export const PINDA24_DISCOUNT_RATE = AFFILIATE_DISCOUNT_RATE;
+export const PINDA24_COMMISSION_RATE = AFFILIATE_COMMISSION_RATE;
+export const PINDA24_EXPIRES_AT = AFFILIATE_EXPIRES_AT;
+export const PINDA24_EXPIRES_AT_MS = AFFILIATE_EXPIRES_AT_MS;
+export const PINDA24_EXPIRES_LABEL = AFFILIATE_EXPIRES_LABEL;
+export const PINDA24_NOTICE = "핀다구독 전용 20% 할인 자동 적용 (첫 결제 통틀어 1회 · ~2027.03.31)";
+export const PINDA24_ALREADY_USED_MESSAGE = "이미 핀다구독 첫 결제 할인(통틀어 1회)을 사용하셨습니다.";
+export const PINDA24_EXPIRED_MESSAGE = "핀다구독 할인코드(PINDA24)는 2027년 3월 31일 23:59에 종료되었습니다.";
+export const PINDA24_INVALID_MESSAGE = AFFILIATE_INVALID_MESSAGE;
+export const PINDA24_EMPTY_MESSAGE = AFFILIATE_EMPTY_MESSAGE;
+
+export type AffiliatePartnerKey = "pyeonhan24" | "pinda24";
+export type AffiliatePartner = {
+  key: AffiliatePartnerKey;
+  label: string;
+  code: string;
+  ref: string;
+  /** 같은 파트너로 인정하는 예전 링크 코드 (예: pinda24 의 예전 링크 pinda) */
+  refAliases?: string[];
+  notice: string;
+  alreadyUsedMessage: string;
+  expiredMessage: string;
+  invalidMessage: string;
+  eventName: string;
+};
+
+/** 제휴 파트너 목록 — 코드·링크·안내 문구·주문 이벤트 이름을 한곳에서 관리한다. */
+export const AFFILIATE_PARTNERS: Record<AffiliatePartnerKey, AffiliatePartner> = {
+  pyeonhan24: {
+    key: "pyeonhan24",
+    label: "편한24",
+    code: PYEONHAN24_CODE,
+    ref: PYEONHAN24_REF,
+    notice: PYEONHAN24_NOTICE,
+    alreadyUsedMessage: PYEONHAN24_ALREADY_USED_MESSAGE,
+    expiredMessage: PYEONHAN24_EXPIRED_MESSAGE,
+    invalidMessage: AFFILIATE_INVALID_MESSAGE,
+    eventName: "pyeonhan24_order_create",
+  },
+  pinda24: {
+    key: "pinda24",
+    label: "핀다구독",
+    code: PINDA24_CODE,
+    ref: PINDA24_REF,
+    refAliases: ["pinda"],
+    notice: PINDA24_NOTICE,
+    alreadyUsedMessage: PINDA24_ALREADY_USED_MESSAGE,
+    expiredMessage: PINDA24_EXPIRED_MESSAGE,
+    invalidMessage: AFFILIATE_INVALID_MESSAGE,
+    eventName: "pinda24_order_create",
+  },
+};
+export const AFFILIATE_PARTNER_LIST: AffiliatePartner[] = [
+  AFFILIATE_PARTNERS.pyeonhan24,
+  AFFILIATE_PARTNERS.pinda24,
 ];
-export const partnerByCode = (code: string) => DISCOUNT_PARTNERS.find((x) => x.code === code) || null;
-export const partnerByRef = (ref: string) => DISCOUNT_PARTNERS.find((x) => x.ref === ref) || null;
 
 export const EXCEL_ORDER_STATUSES = ["pending", "approved", "rejected"] as const;
 export type ExcelOrderStatus = (typeof EXCEL_ORDER_STATUSES)[number];
@@ -134,15 +194,15 @@ export type ExcelOrder = {
   amount: number;
   /** 할인 전 정가(원) */
   originalAmount: number;
-  /** 할인 금액(원) — 편한24 20% 할인 시 calc 2,000 / excel 10,000 */
+  /** 할인 금액(원) — 제휴(편한24·핀다구독) 20% 할인 시 calc 2,000 / excel 10,000 */
   discountAmount: number;
   /** 할인 후 최종 결제 금액(원) */
   finalAmount: number;
   /** 적용된 할인코드 — "PYEONHAN24" | "PINDA24" | "" */
   discountCode: string;
-  /** 전용 링크로 들어온 유입 코드 — "pyeonhan24" | "pinda" | "" */
+  /** 전용 링크로 들어온 유입 코드 — "pyeonhan24" | "pinda24" | "" */
   referralCode: string;
-  /** 편한24 소개 수수료(원) — finalAmount 의 20% (calc 1,600 / excel 8,000), 할인 미적용 시 0 */
+  /** 제휴 소개 수수료(원) — finalAmount 의 20% (calc 1,600 / excel 8,000), 할인 미적용 시 0 */
   commissionAmount: number;
   status: ExcelOrderStatus;
   approvedAt: string;
@@ -169,6 +229,9 @@ export type ExcelDownloadGate = {
 
 export type Pyeonhan24Pricing = {
   code: string;
+  partner: AffiliatePartnerKey;
+  label: string;
+  notice: string;
   originalAmount: number;
   discountRate: number;
   discountAmount: number;
@@ -203,31 +266,85 @@ export function normalizeContactKey(value: unknown): string {
   return v.replace(/[^0-9]/g, "");
 }
 
-/** 편한24 20% 할인 금액 계산 — 서버가 상품 정가에서 직접 계산한다. */
-export function computePartnerPricing(productType: ExcelProductType, partner: DiscountPartner): Pyeonhan24Pricing {
+/** 할인코드로 제휴 파트너 찾기 (대소문자·공백 무시) */
+export function findAffiliatePartnerByCode(value: unknown): AffiliatePartner | null {
+  const code = normalizeDiscountCode(value);
+  if (!code) return null;
+  return AFFILIATE_PARTNER_LIST.find((p) => p.code === code) || null;
+}
+
+/** 유입 링크 코드(ref)로 제휴 파트너 찾기 — 예전 링크 별칭(refAliases)도 같은 파트너로 본다. */
+export function findAffiliatePartnerByRef(value: unknown): AffiliatePartner | null {
+  const ref = normalizeReferralCode(value);
+  if (!ref) return null;
+  return (
+    AFFILIATE_PARTNER_LIST.find((p) => p.ref === ref || (p.refAliases || []).includes(ref)) || null
+  );
+}
+
+/** 제휴 공통 20% 할인 금액 계산 — 서버가 상품 정가에서 직접 계산한다. */
+export function computeAffiliatePricing(partner: AffiliatePartner, productType: ExcelProductType): Pyeonhan24Pricing {
   const originalAmount = EXCEL_PRODUCTS[productType].amount;
-  const discountAmount = Math.round(originalAmount * PYEONHAN24_DISCOUNT_RATE);
+  const discountAmount = Math.round(originalAmount * AFFILIATE_DISCOUNT_RATE);
   const finalAmount = originalAmount - discountAmount;
-  const commissionAmount = Math.round(finalAmount * PYEONHAN24_COMMISSION_RATE);
+  const commissionAmount = Math.round(finalAmount * AFFILIATE_COMMISSION_RATE);
   return {
     code: partner.code,
+    partner: partner.key,
+    label: partner.label,
+    notice: partner.notice,
     originalAmount,
     discountRate: 20,
     discountAmount,
     finalAmount,
     commissionAmount,
-    expiresAt: PYEONHAN24_EXPIRES_AT,
-    expiresLabel: PYEONHAN24_EXPIRES_LABEL,
+    expiresAt: AFFILIATE_EXPIRES_AT,
+    expiresLabel: AFFILIATE_EXPIRES_LABEL,
   };
 }
 
+/** 편한24 20% 할인 금액 계산 — 서버가 상품 정가에서 직접 계산한다. */
 export function computePyeonhan24Pricing(productType: ExcelProductType): Pyeonhan24Pricing {
-  return computePartnerPricing(productType, DISCOUNT_PARTNERS[0]);
+  return computeAffiliatePricing(AFFILIATE_PARTNERS.pyeonhan24, productType);
+}
+
+/** 핀다구독 20% 할인 금액 계산 */
+export function computePinda24Pricing(productType: ExcelProductType): Pyeonhan24Pricing {
+  return computeAffiliatePricing(AFFILIATE_PARTNERS.pinda24, productType);
+}
+
+/** 2027-03-31 23:59:59 KST 이전인지 (제휴 공통 유효기간) */
+export function isAffiliateActive(nowMs: number = Date.now()): boolean {
+  return nowMs <= AFFILIATE_EXPIRES_AT_MS;
 }
 
 /** 2027-03-31 23:59:59 KST 이전인지 */
 export function isPyeonhan24Active(nowMs: number = Date.now()): boolean {
-  return nowMs <= PYEONHAN24_EXPIRES_AT_MS;
+  return isAffiliateActive(nowMs);
+}
+
+/** 2027-03-31 23:59:59 KST 이전인지 */
+export function isPinda24Active(nowMs: number = Date.now()): boolean {
+  return isAffiliateActive(nowMs);
+}
+
+/** 같은 연락처에 취소되지 않은 해당 할인코드 주문이 이미 있는지 (두 상품 통틀어 1회, 코드별로 따로 센다). */
+export function hasAffiliateBeenUsed(
+  orders: Array<Pick<ExcelOrder, "id" | "status" | "discountCode" | "contact">>,
+  partnerCode: string,
+  contact: unknown,
+  excludeOrderId?: string,
+): boolean {
+  const key = normalizeContactKey(contact);
+  if (!key) return false;
+  const targetCode = normalizeDiscountCode(partnerCode);
+  if (!targetCode) return false;
+  return orders.some((o) => {
+    if (!o || o.id === excludeOrderId) return false;
+    if (o.status === "rejected") return false;
+    if (normalizeDiscountCode(o.discountCode) !== targetCode) return false;
+    return normalizeContactKey(o.contact) === key;
+  });
 }
 
 /** 같은 연락처에 취소되지 않은 편한24 할인 주문이 이미 있는지 (두 상품 통틀어 1회). */
@@ -236,20 +353,25 @@ export function hasPyeonhan24BeenUsed(
   contact: unknown,
   excludeOrderId?: string,
 ): boolean {
-  const key = normalizeContactKey(contact);
-  if (!key) return false;
-  return orders.some((o) => {
-    if (!o || o.id === excludeOrderId) return false;
-    if (o.status === "rejected") return false;
-    if (!partnerByCode(normalizeDiscountCode(o.discountCode))) return false;
-    return normalizeContactKey(o.contact) === key;
-  });
+  return hasAffiliateBeenUsed(orders, PYEONHAN24_CODE, contact, excludeOrderId);
+}
+
+/** 같은 연락처에 취소되지 않은 핀다구독 할인 주문이 이미 있는지 (두 상품 통틀어 1회). */
+export function hasPinda24BeenUsed(
+  orders: Array<Pick<ExcelOrder, "id" | "status" | "discountCode" | "contact">>,
+  contact: unknown,
+  excludeOrderId?: string,
+): boolean {
+  return hasAffiliateBeenUsed(orders, PINDA24_CODE, contact, excludeOrderId);
 }
 
 export type DiscountValidationResult = {
   ok: true;
   valid: boolean;
   code: string;
+  partner: AffiliatePartnerKey | "";
+  partnerLabel: string;
+  notice: string;
   reason?: "not_provided" | "unknown_code" | "expired" | "already_used";
   message: string;
   productType: ExcelProductType;
@@ -272,36 +394,42 @@ export function validateDiscountCodeAgainstOrders(
 ): DiscountValidationResult {
   const code = normalizeDiscountCode(rawCode);
   const regular = EXCEL_PRODUCTS[productType].amount;
+  const partner = findAffiliatePartnerByCode(code);
   const base = {
     ok: true as const,
     code,
+    partner: (partner?.key || "") as AffiliatePartnerKey | "",
+    partnerLabel: partner?.label || "",
+    notice: partner?.notice || "",
     productType,
     originalAmount: regular,
     discountRate: 0,
     discountAmount: 0,
     finalAmount: regular,
     commissionAmount: 0,
-    expiresAt: PYEONHAN24_EXPIRES_AT,
-    expiresLabel: PYEONHAN24_EXPIRES_LABEL,
+    expiresAt: AFFILIATE_EXPIRES_AT,
+    expiresLabel: AFFILIATE_EXPIRES_LABEL,
   };
   if (!code) {
-    return { ...base, valid: false, reason: "not_provided", message: PYEONHAN24_EMPTY_MESSAGE };
+    return { ...base, valid: false, reason: "not_provided", message: AFFILIATE_EMPTY_MESSAGE };
   }
-  const partner = partnerByCode(code);
   if (!partner) {
-    return { ...base, valid: false, reason: "unknown_code", message: PYEONHAN24_INVALID_MESSAGE };
+    return { ...base, valid: false, reason: "unknown_code", message: AFFILIATE_INVALID_MESSAGE };
   }
-  if (!isPyeonhan24Active(nowMs)) {
+  if (!isAffiliateActive(nowMs)) {
     return { ...base, valid: false, reason: "expired", message: partner.expiredMessage };
   }
-  if (hasPyeonhan24BeenUsed(orders, contact)) {
-    return { ...base, valid: false, reason: "already_used", message: PYEONHAN24_ALREADY_USED_MESSAGE };
+  if (hasAffiliateBeenUsed(orders, partner.code, contact)) {
+    return { ...base, valid: false, reason: "already_used", message: partner.alreadyUsedMessage };
   }
-  const pricing = computePartnerPricing(productType, partner);
+  const pricing = computeAffiliatePricing(partner, productType);
   return {
     ok: true,
     valid: true,
     code: partner.code,
+    partner: partner.key,
+    partnerLabel: partner.label,
+    notice: partner.notice,
     message: `${partner.notice} — ${pricing.originalAmount.toLocaleString("ko-KR")}원 → ${pricing.finalAmount.toLocaleString("ko-KR")}원 (${pricing.discountAmount.toLocaleString("ko-KR")}원 할인)`,
     productType,
     originalAmount: pricing.originalAmount,
@@ -415,18 +543,18 @@ export function registerExcelOrders(
     // 예전(19,000원 단일 상품) 주문은 엑셀(excel) 주문으로 본다. 금액은 서버 상품가로 고정한다.
     const productType = normalizeProductType(row?.productType);
     const product = EXCEL_PRODUCTS[productType];
-    // 편한24 할인 필드 — 할인코드가 PYEONHAN24 면 정가·할인·수수료를 상품 정가 기준으로 다시 계산한다.
-    const partner = partnerByCode(normalizeDiscountCode(row?.discountCode));
+    // 제휴 할인 필드 — 할인코드가 PYEONHAN24·PINDA24 면 정가·할인·수수료를 상품 정가 기준으로 다시 계산한다.
+    const partner = findAffiliatePartnerByCode(row?.discountCode);
     const discountCode = partner ? partner.code : "";
     const referralCode = normalizeReferralCode(row?.referralCode);
-    const pricing = computePartnerPricing(productType, partner || DISCOUNT_PARTNERS[0]);
+    const pricing = computeAffiliatePricing(partner || AFFILIATE_PARTNERS.pyeonhan24, productType);
     const storedOriginal = Math.round(Number(row?.originalAmount));
     const storedFinal = Math.round(Number(row?.finalAmount));
     let originalAmount = product.amount;
     let discountAmount = 0;
     let finalAmount = product.amount;
     let commissionAmount = 0;
-    if (discountCode) {
+    if (partner) {
       originalAmount = pricing.originalAmount;
       discountAmount = pricing.discountAmount;
       finalAmount = pricing.finalAmount;
@@ -720,24 +848,28 @@ export function registerExcelOrders(
     // productType: 'calc' → 10,000원 / 'excel'(또는 미지정) → 50,000원
     const productType = normalizeProductType(body.productType);
     const product = EXCEL_PRODUCTS[productType];
-    // 편한24 할인 — 전용 링크(ref=pyeonhan24)는 자동으로 PYEONHAN24 코드를 적용하고,
+    // 제휴 할인 — 전용 링크(ref=pyeonhan24 · ref=pinda24)는 해당 코드를 자동 적용하고,
     // 직접 입력한 할인코드가 있으면 그 코드를 쓴다. 모르는 코드는 주문을 받지 않는다.
-    const referralCode = normalizeReferralCode(body.referralCode);
+    const rawReferralCode = normalizeReferralCode(body.referralCode);
     const typedCode = normalizeDiscountCode(body.discountCode);
-    const requestedCode = typedCode || (partnerByRef(referralCode)?.code ?? "");
-    if (typedCode && !partnerByCode(typedCode)) {
-      res.status(400).json({ ok: false, error: PYEONHAN24_INVALID_MESSAGE });
+    const typedPartner = typedCode ? findAffiliatePartnerByCode(typedCode) : null;
+    if (typedCode && !typedPartner) {
+      res.status(400).json({ ok: false, error: AFFILIATE_INVALID_MESSAGE });
       return;
     }
+    const referralPartner = findAffiliatePartnerByRef(rawReferralCode);
+    // 제휴 링크는 파트너의 대표 코드로 통일해 저장한다(예: 예전 ?ref=pinda → pinda24).
+    const referralCode = referralPartner ? referralPartner.ref : rawReferralCode;
+    const requestedPartner = typedPartner || referralPartner;
     let appliedPricing: Pyeonhan24Pricing | null = null;
     let discountRejected: { code: string; reason: string; message: string } | null = null;
-    if (requestedCode) {
-      const check = validateDiscountCodeAgainstOrders(requestedCode, productType, items, contact);
+    if (requestedPartner) {
+      const check = validateDiscountCodeAgainstOrders(requestedPartner.code, productType, items, contact);
       if (check.valid) {
-        appliedPricing = computePartnerPricing(productType, partnerByCode(requestedCode)!);
+        appliedPricing = computeAffiliatePricing(requestedPartner, productType);
       } else {
         discountRejected = {
-          code: requestedCode,
+          code: requestedPartner.code,
           reason: check.reason || "invalid",
           message: check.message,
         };
@@ -771,7 +903,7 @@ export function registerExcelOrders(
     items.push(row);
     if (items.length > LIMIT) items = items.slice(-LIMIT);
     options.event?.(productType === "calc" ? "calc_order_create" : "excel_order_create");
-    if (appliedPricing) options.event?.(appliedPricing.code === PINDA24_CODE ? "pinda_order_create" : "pyeonhan24_order_create");
+    if (appliedPricing) options.event?.(AFFILIATE_PARTNERS[appliedPricing.partner].eventName);
     await persist();
     res.json({
       ok: true,
@@ -847,11 +979,18 @@ export function registerExcelOrders(
           excel: computePyeonhan24Pricing("excel"),
         },
       },
-      pinda: {
-        code: PINDA24_CODE, ref: PINDA_REF, discountRate: 20, commissionRate: 20,
-        expiresAt: PYEONHAN24_EXPIRES_AT, expiresLabel: PYEONHAN24_EXPIRES_LABEL,
-        notice: DISCOUNT_PARTNERS[1].notice,
-        pricing: { calc: computePartnerPricing("calc", DISCOUNT_PARTNERS[1]), excel: computePartnerPricing("excel", DISCOUNT_PARTNERS[1]) },
+      pinda24: {
+        code: PINDA24_CODE,
+        ref: PINDA24_REF,
+        discountRate: PINDA24_DISCOUNT_RATE * 100,
+        commissionRate: PINDA24_COMMISSION_RATE * 100,
+        expiresAt: PINDA24_EXPIRES_AT,
+        expiresLabel: PINDA24_EXPIRES_LABEL,
+        notice: PINDA24_NOTICE,
+        pricing: {
+          calc: computePinda24Pricing("calc"),
+          excel: computePinda24Pricing("excel"),
+        },
       },
       items: [...items].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)),
       storage,
