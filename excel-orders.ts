@@ -147,7 +147,7 @@ export type AffiliatePartner = {
   label: string;
   code: string;
   ref: string;
-  /** 같은 파트너로 인정하는 예전 링크 코드 (예: pinda24 의 예전 링크 pinda) */
+  /** 같은 파트너로 인정하는 다른 링크 코드 (예: pinda24 의 예전 링크 pinda, AIPida 의 ?ref=aipida24) */
   refAliases?: string[];
   notice: string;
   alreadyUsedMessage: string;
@@ -190,6 +190,7 @@ export const AFFILIATE_PARTNERS: Record<AffiliatePartnerKey, AffiliatePartner> =
     label: "AIPida",
     code: AIPIDA24_CODE,
     ref: AIPIDA_REF,
+    refAliases: ["aipida24"],
     notice: AIPIDA24_NOTICE,
     alreadyUsedMessage: AIPIDA24_ALREADY_USED_MESSAGE,
     expiredMessage: AIPIDA24_EXPIRED_MESSAGE,

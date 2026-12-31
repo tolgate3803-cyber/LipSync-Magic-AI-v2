@@ -1,5 +1,5 @@
 /**
- * 제휴 할인 공통 — 편한24(PYEONHAN24 / ?ref=pyeonhan24) · 핀다구독(PINDA24 / ?ref=pinda24) · AIPida(AIPIDA24 / ?ref=aipida)
+ * 제휴 할인 공통 — 편한24(PYEONHAN24 / ?ref=pyeonhan24) · 핀다구독(PINDA24 / ?ref=pinda24) · AIPida(AIPIDA24 / ?ref=aipida · ?ref=aipida24)
  *
  * - 전용 링크로 들어오면 그 제휴 코드를 localStorage 와 sessionStorage 에 기억해 두어
  *   새로고침 · 페이지 이동 뒤에도 자동으로 할인코드가 적용된다. 마지막에 들어온 제휴 링크가 남는다.
@@ -16,7 +16,7 @@ export type AffiliateInfo = {
   code: string;
   /** 전용 링크의 ref 값 */
   ref: string;
-  /** 같은 파트너로 인정하는 예전 링크 코드 (예: pinda24 의 예전 링크 pinda) */
+  /** 같은 파트너로 인정하는 다른 링크 코드 (예: pinda24 의 예전 링크 pinda, AIPida 의 ?ref=aipida24) */
   refAliases?: string[];
   /** 상단 배너·적용 안내 문구 */
   banner: string;
@@ -60,6 +60,7 @@ export const AFFILIATE_PARTNERS: Record<AffiliateKey, AffiliateInfo> = {
     label: "AIPida",
     code: "AIPIDA24",
     ref: "aipida",
+    refAliases: ["aipida24"],
     banner: "AIPida 전용 20% 할인 자동 적용 (첫 결제 통틀어 1회 · ~2027.03.31)",
     refStorageKey: "jip1_aipida_ref_v1",
     usedStorageKey: "jip1_aipida_used_v1",
