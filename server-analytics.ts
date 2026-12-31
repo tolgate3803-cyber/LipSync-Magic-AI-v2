@@ -133,6 +133,7 @@ const SOURCE_ALIASES: Array<[RegExp, string]> = [
   [/saaskr/, "saaskr"],
   [/pyeonhan|pyenhan|편한24|편한/, "pyeonhan24"],
   [/pinda|핀다/, "pinda24"],
+  [/aipida/, "aipida"],
 ];
 
 /** 알려진 유입처면 짧은 이름을, 처음 보는 곳이면 null을 돌려줍니다. */

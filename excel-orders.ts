@@ -89,7 +89,7 @@ export const CALC_DEPOSITOR_SUFFIX = EXCEL_PRODUCTS.calc.depositorSuffix;
 export const normalizeProductType = (value: unknown): ExcelProductType => (value === "calc" ? "calc" : "excel");
 export const productInfoOf = (type: ExcelProductType) => EXCEL_PRODUCTS[type];
 
-/* ── 제휴 할인 공통 상수 (편한24 · 핀다구독) ───────────────────────── */
+/* ── 제휴 할인 공통 상수 (편한24 · 핀다구독 · AIPida) ───────────────────────── */
 export const AFFILIATE_DISCOUNT_RATE = 0.2;
 export const AFFILIATE_COMMISSION_RATE = 0.2;
 export const AFFILIATE_EXPIRES_AT = "2027-03-31T23:59:59+09:00";
@@ -97,7 +97,7 @@ export const AFFILIATE_EXPIRES_AT_MS = Date.parse(AFFILIATE_EXPIRES_AT);
 export const AFFILIATE_EXPIRES_LABEL = "2027.03.31 23:59";
 export const AFFILIATE_EMPTY_MESSAGE = "할인코드를 입력해 주세요.";
 export const AFFILIATE_INVALID_MESSAGE =
-  "할인코드가 올바르지 않습니다. 사용 가능한 할인코드는 PYEONHAN24(편한24) · PINDA24(핀다구독) 입니다.";
+  "할인코드가 올바르지 않습니다. 사용 가능한 할인코드는 PYEONHAN24(편한24) · PINDA24(핀다구독) · AIPIDA24(AIPida) 입니다.";
 
 /* ── 편한24(PYEONHAN24) 제휴 할인 상수 ───────────────────────────── */
 export const PYEONHAN24_CODE = "PYEONHAN24";
@@ -127,7 +127,21 @@ export const PINDA24_EXPIRED_MESSAGE = "핀다구독 할인코드(PINDA24)는 20
 export const PINDA24_INVALID_MESSAGE = AFFILIATE_INVALID_MESSAGE;
 export const PINDA24_EMPTY_MESSAGE = AFFILIATE_EMPTY_MESSAGE;
 
-export type AffiliatePartnerKey = "pyeonhan24" | "pinda24";
+/* ── AIPida(AIPIDA24) 제휴 할인 상수 — 소개 수수료 없음(0%) ─────── */
+export const AIPIDA24_CODE = "AIPIDA24";
+export const AIPIDA_REF = "aipida";
+export const AIPIDA24_DISCOUNT_RATE = AFFILIATE_DISCOUNT_RATE;
+export const AIPIDA24_COMMISSION_RATE = 0;
+export const AIPIDA24_EXPIRES_AT = AFFILIATE_EXPIRES_AT;
+export const AIPIDA24_EXPIRES_AT_MS = AFFILIATE_EXPIRES_AT_MS;
+export const AIPIDA24_EXPIRES_LABEL = AFFILIATE_EXPIRES_LABEL;
+export const AIPIDA24_NOTICE = "AIPida 전용 20% 할인 자동 적용 (첫 결제 통틀어 1회 · ~2027.03.31)";
+export const AIPIDA24_ALREADY_USED_MESSAGE = "이미 AIPida 첫 결제 할인(통틀어 1회)을 사용하셨습니다.";
+export const AIPIDA24_EXPIRED_MESSAGE = "AIPida 할인코드(AIPIDA24)는 2027년 3월 31일 23:59에 종료되었습니다.";
+export const AIPIDA24_INVALID_MESSAGE = AFFILIATE_INVALID_MESSAGE;
+export const AIPIDA24_EMPTY_MESSAGE = AFFILIATE_EMPTY_MESSAGE;
+
+export type AffiliatePartnerKey = "pyeonhan24" | "pinda24" | "aipida";
 export type AffiliatePartner = {
   key: AffiliatePartnerKey;
   label: string;
@@ -140,6 +154,8 @@ export type AffiliatePartner = {
   expiredMessage: string;
   invalidMessage: string;
   eventName: string;
+  /** 소개 수수료율 — 편한24·핀다구독 20%, AIPida 0% */
+  commissionRate: number;
 };
 
 /** 제휴 파트너 목록 — 코드·링크·안내 문구·주문 이벤트 이름을 한곳에서 관리한다. */
@@ -154,6 +170,7 @@ export const AFFILIATE_PARTNERS: Record<AffiliatePartnerKey, AffiliatePartner> =
     expiredMessage: PYEONHAN24_EXPIRED_MESSAGE,
     invalidMessage: AFFILIATE_INVALID_MESSAGE,
     eventName: "pyeonhan24_order_create",
+    commissionRate: AFFILIATE_COMMISSION_RATE,
   },
   pinda24: {
     key: "pinda24",
@@ -166,11 +183,25 @@ export const AFFILIATE_PARTNERS: Record<AffiliatePartnerKey, AffiliatePartner> =
     expiredMessage: PINDA24_EXPIRED_MESSAGE,
     invalidMessage: AFFILIATE_INVALID_MESSAGE,
     eventName: "pinda24_order_create",
+    commissionRate: AFFILIATE_COMMISSION_RATE,
+  },
+  aipida: {
+    key: "aipida",
+    label: "AIPida",
+    code: AIPIDA24_CODE,
+    ref: AIPIDA_REF,
+    notice: AIPIDA24_NOTICE,
+    alreadyUsedMessage: AIPIDA24_ALREADY_USED_MESSAGE,
+    expiredMessage: AIPIDA24_EXPIRED_MESSAGE,
+    invalidMessage: AFFILIATE_INVALID_MESSAGE,
+    eventName: "aipida_order_create",
+    commissionRate: AIPIDA24_COMMISSION_RATE,
   },
 };
 export const AFFILIATE_PARTNER_LIST: AffiliatePartner[] = [
   AFFILIATE_PARTNERS.pyeonhan24,
   AFFILIATE_PARTNERS.pinda24,
+  AFFILIATE_PARTNERS.aipida,
 ];
 
 export const EXCEL_ORDER_STATUSES = ["pending", "approved", "rejected"] as const;
@@ -287,7 +318,7 @@ export function computeAffiliatePricing(partner: AffiliatePartner, productType: 
   const originalAmount = EXCEL_PRODUCTS[productType].amount;
   const discountAmount = Math.round(originalAmount * AFFILIATE_DISCOUNT_RATE);
   const finalAmount = originalAmount - discountAmount;
-  const commissionAmount = Math.round(finalAmount * AFFILIATE_COMMISSION_RATE);
+  const commissionAmount = Math.round(finalAmount * partner.commissionRate);
   return {
     code: partner.code,
     partner: partner.key,
@@ -311,6 +342,11 @@ export function computePyeonhan24Pricing(productType: ExcelProductType): Pyeonha
 /** 핀다구독 20% 할인 금액 계산 */
 export function computePinda24Pricing(productType: ExcelProductType): Pyeonhan24Pricing {
   return computeAffiliatePricing(AFFILIATE_PARTNERS.pinda24, productType);
+}
+
+/** AIPida 20% 할인 금액 계산 (소개 수수료 0원) */
+export function computeAipida24Pricing(productType: ExcelProductType): Pyeonhan24Pricing {
+  return computeAffiliatePricing(AFFILIATE_PARTNERS.aipida, productType);
 }
 
 /** 2027-03-31 23:59:59 KST 이전인지 (제휴 공통 유효기간) */
@@ -990,6 +1026,19 @@ export function registerExcelOrders(
         pricing: {
           calc: computePinda24Pricing("calc"),
           excel: computePinda24Pricing("excel"),
+        },
+      },
+      aipida: {
+        code: AIPIDA24_CODE,
+        ref: AIPIDA_REF,
+        discountRate: AIPIDA24_DISCOUNT_RATE * 100,
+        commissionRate: AIPIDA24_COMMISSION_RATE * 100,
+        expiresAt: AIPIDA24_EXPIRES_AT,
+        expiresLabel: AIPIDA24_EXPIRES_LABEL,
+        notice: AIPIDA24_NOTICE,
+        pricing: {
+          calc: computeAipida24Pricing("calc"),
+          excel: computeAipida24Pricing("excel"),
         },
       },
       items: [...items].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)),

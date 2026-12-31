@@ -5,7 +5,7 @@ import AdminDashboard from './components/AdminDashboard.tsx';
 import { captureAffiliateReferral } from './lib/affiliate';
 import './index.css';
 
-// 제휴 전용 링크(?ref=pyeonhan24 · ?ref=pinda24)로 들어오면 첫 렌더 전에 바로 기억해 둔다.
+// 제휴 전용 링크(?ref=pyeonhan24 · ?ref=pinda24 · ?ref=aipida)로 들어오면 첫 렌더 전에 바로 기억해 둔다.
 captureAffiliateReferral();
 
 /**
@@ -21,6 +21,7 @@ const ADMIN_EVENT_LABELS: Record<string, string> = {
   excel_order_create: '엑셀 주문 신청(50,000원)',
   pyeonhan24_order_create: '편한24 할인 주문 신청(20%)',
   pinda24_order_create: '핀다구독 할인 주문 신청(20%)',
+  aipida_order_create: 'AIPida 할인 주문 신청(20%)',
   pdf_print: '견적서 인쇄·PDF',
   bid_lookup: '나라장터 입찰 조회',
   bidding_lookup: '신청 공고 개찰결과 조회',

@@ -1,12 +1,12 @@
 /**
- * 제휴 할인 공통 — 편한24(PYEONHAN24 / ?ref=pyeonhan24) · 핀다구독(PINDA24 / ?ref=pinda24)
+ * 제휴 할인 공통 — 편한24(PYEONHAN24 / ?ref=pyeonhan24) · 핀다구독(PINDA24 / ?ref=pinda24) · AIPida(AIPIDA24 / ?ref=aipida)
  *
  * - 전용 링크로 들어오면 그 제휴 코드를 localStorage 와 sessionStorage 에 기억해 두어
  *   새로고침 · 페이지 이동 뒤에도 자동으로 할인코드가 적용된다. 마지막에 들어온 제휴 링크가 남는다.
  * - 실제 금액·유효기간·사용 여부는 서버(/api/discount-code/validate · /api/excel-orders)가 확인한다.
  *   여기서는 화면 표시용 값만 계산한다.
  */
-export type AffiliateKey = "pyeonhan24" | "pinda24";
+export type AffiliateKey = "pyeonhan24" | "pinda24" | "aipida";
 
 export type AffiliateInfo = {
   key: AffiliateKey;
@@ -30,7 +30,7 @@ export const AFFILIATE_EXPIRES_AT = "2027-03-31T23:59:59+09:00";
 export const AFFILIATE_EXPIRES_AT_MS = Date.parse(AFFILIATE_EXPIRES_AT);
 export const AFFILIATE_EXPIRES_LABEL = "2027.03.31 23:59";
 export const AFFILIATE_INVALID_MESSAGE =
-  "할인코드가 올바르지 않습니다. 사용 가능한 할인코드는 PYEONHAN24(편한24) · PINDA24(핀다구독) 입니다.";
+  "할인코드가 올바르지 않습니다. 사용 가능한 할인코드는 PYEONHAN24(편한24) · PINDA24(핀다구독) · AIPIDA24(AIPida) 입니다.";
 export const AFFILIATE_EMPTY_MESSAGE = "할인코드를 입력해 주세요.";
 
 export const AFFILIATE_PARTNERS: Record<AffiliateKey, AffiliateInfo> = {
@@ -55,9 +55,19 @@ export const AFFILIATE_PARTNERS: Record<AffiliateKey, AffiliateInfo> = {
     usedStorageKey: "jip1_pinda24_used_v1",
     bannerId: "pinda24-banner",
   },
+  aipida: {
+    key: "aipida",
+    label: "AIPida",
+    code: "AIPIDA24",
+    ref: "aipida",
+    banner: "AIPida 전용 20% 할인 자동 적용 (첫 결제 통틀어 1회 · ~2027.03.31)",
+    refStorageKey: "jip1_aipida_ref_v1",
+    usedStorageKey: "jip1_aipida_used_v1",
+    bannerId: "aipida-banner",
+  },
 };
 
-export const AFFILIATE_LIST: AffiliateInfo[] = [AFFILIATE_PARTNERS.pyeonhan24, AFFILIATE_PARTNERS.pinda24];
+export const AFFILIATE_LIST: AffiliateInfo[] = [AFFILIATE_PARTNERS.pyeonhan24, AFFILIATE_PARTNERS.pinda24, AFFILIATE_PARTNERS.aipida];
 
 /** 마지막으로 들어온 제휴 링크 (한 곳에만 기억한다) */
 const ACTIVE_STORAGE_KEY = "jip1_affiliate_ref_v1";

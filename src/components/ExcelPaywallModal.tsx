@@ -72,7 +72,7 @@ type DiscountValidateResponse = {
 };
 
 const partnerKeyOf = (value: string | undefined | null): AffiliateKey | undefined =>
-  value === "pyeonhan24" || value === "pinda24" ? value : undefined;
+  value === "pyeonhan24" || value === "pinda24" || value === "aipida" ? value : undefined;
 
 export type ExcelPaywallModalProps = {
   open: boolean;
@@ -128,7 +128,7 @@ export default function ExcelPaywallModal({
   const [notice, setNotice] = useState("");
   /** 마지막으로 복사한 항목: account | depositor | order */
   const [copied, setCopied] = useState("");
-  /** 할인코드 입력값·서버 확인 결과 (제휴 할인: 편한24 PYEONHAN24 · 핀다구독 PINDA24) */
+  /** 할인코드 입력값·서버 확인 결과 (제휴 할인: 편한24 PYEONHAN24 · 핀다구독 PINDA24 · AIPida AIPIDA24) */
   const [discountInput, setDiscountInput] = useState("");
   const [discountState, setDiscountState] = useState<DiscountState>({ status: "idle" });
 
@@ -281,7 +281,7 @@ export default function ExcelPaywallModal({
     setNotice("");
     setCopied("");
     approvedNotifiedRef.current = "";
-    // 제휴 전용 링크(?ref=pyeonhan24 · ?ref=pinda24)로 들어온 경우 할인코드를 미리 채우고 20% 할인 자동 적용 상태로 보여 준다.
+    // 제휴 전용 링크(?ref=pyeonhan24 · ?ref=pinda24 · ?ref=aipida)로 들어온 경우 할인코드를 미리 채우고 20% 할인 자동 적용 상태로 보여 준다.
     const affiliate = getActiveAffiliatePartner();
     if (affiliate) {
       const preview = previewAffiliatePricing(product.amount);
@@ -564,7 +564,7 @@ export default function ExcelPaywallModal({
                 </p>
               </div>
 
-              {/* 할인코드 입력 — 전용 링크 없이 들어와도 PYEONHAN24 · PINDA24 를 직접 입력해 20% 할인 */}
+              {/* 할인코드 입력 — 전용 링크 없이 들어와도 PYEONHAN24 · PINDA24 · AIPIDA24 를 직접 입력해 20% 할인 */}
               <div className="rounded-2xl border border-[#D8CFC0] bg-[#F7F4EC] p-4">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-[11px] font-bold text-[#6E655D]">할인코드</p>
@@ -604,7 +604,7 @@ export default function ExcelPaywallModal({
                   </button>
                 </div>
                 <p className="mt-1.5 text-[10.5px] font-medium leading-relaxed text-[#5F574F]">
-                  할인코드 <strong className="text-[#1C1917]">PYEONHAN24</strong>(편한24) · <strong className="text-[#1C1917]">PINDA24</strong>(핀다구독) — 첫 결제 통틀어 1회 20% 할인 (맞춤 계산 8,000원 · 엑셀 40,000원) · 2027.03.31 23:59까지
+                  할인코드 <strong className="text-[#1C1917]">PYEONHAN24</strong>(편한24) · <strong className="text-[#1C1917]">PINDA24</strong>(핀다구독) · <strong className="text-[#1C1917]">AIPIDA24</strong>(AIPida) — 첫 결제 통틀어 1회 20% 할인 (맞춤 계산 8,000원 · 엑셀 40,000원) · 2027.03.31 23:59까지
                 </p>
                 {discountState.status === "applied" ? (
                   <p className="mt-1.5 rounded-xl bg-[#E0F2E9] px-3 py-2 text-[11px] font-bold leading-relaxed text-[#064E3B]" data-testid="discount-applied-note">

@@ -1031,10 +1031,11 @@ export default function AdminDashboard({
     : "";
   const splitDateLabel = splitDate ? dateLabel(splitDate) : "";
 
-  // 🤝 제휴 실적 — 편한24·핀다구독 할인 주문·할인액·소개 수수료(20%) 집계 (취소 주문은 정산 제외)
+  // 🤝 제휴 실적 — 편한24·핀다구독·AIPida 할인 주문·할인액·소개 수수료(편한24·핀다 20%, AIPida 0%) 집계 (취소 주문은 정산 제외)
   const AFFILIATE_VIEW = [
     { key: "pyeonhan24", label: "편한24", code: "PYEONHAN24", ref: "pyeonhan24", testId: "pyeonhan24-admin-summary" },
     { key: "pinda24", label: "핀다구독", code: "PINDA24", ref: "pinda24", testId: "pinda24-admin-summary" },
+    { key: "aipida", label: "AIPida", code: "AIPIDA24", ref: "aipida", testId: "aipida-admin-summary" },
   ] as const;
   const sumOrdersBy = (rows: ExcelOrder[], pick: (o: ExcelOrder) => number | undefined) =>
     rows.reduce((sum, o) => sum + (Number(pick(o)) || 0), 0);
