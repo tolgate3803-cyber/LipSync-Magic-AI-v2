@@ -59,6 +59,16 @@ type DayRecord = {
    * 예: { naver: 12, instagram: 3, direct: 8, "site:example.com": 1 }
    */
   sources?: Record<string, number>;
+  /**
+   * 2027-01-02 반복 접속 필터: 그날 방문자 해시별 페이지 접속 수.
+   * 짧은 시간에 너무 많이 다시 열거나(5분에 15회↑) 하루 20회↑이면서 기능 이벤트가 0건인
+   * 방문자를 자동·반복 접속(auto)으로 분류하는 데만 씁니다.
+   */
+  visitorHitCounts?: Record<string, number>;
+  /** 반복 패턴으로 자동(auto) 분류된 방문자 해시(그날) */
+  autoRepeatVisitors?: string[];
+  /** 기능 이벤트를 1건 이상 실행한 고객 방문자 해시(그날) — 이 손님은 절대 반복 접속으로 보내지 않음 */
+  activeVisitors?: string[];
 };
 
 type Store = {
@@ -93,8 +103,10 @@ const AUTO_CHECK_RE = /pickle|keepalive|render[-_ ]?check|healthcheck|statuscake
 
 type TrafficKind = "customer" | "admin" | "auto";
 
+type TrafficContext = { kind: TrafficKind; visitorHash?: string; stableUid?: string };
+
 /** 요청 하나가 처리되는 동안 '이 요청이 누구의 것인지'를 기억합니다(기능 이용 집계 분리용). */
-const trafficContext = new AsyncLocalStorage<TrafficKind>();
+const trafficContext = new AsyncLocalStorage<TrafficContext>();
 
 /** 한국 시간(Asia/Seoul) 기준 날짜 키 */
 export function kstDateKey(offsetDays = 0, now = new Date()): string {
@@ -296,6 +308,20 @@ function pickRemoteStore(raw: unknown, fallbackSalt: string): Store | null {
     if (day.sources !== undefined) {
       pick.sources = mergeCountObjects({}, asRecord(day.sources));
     }
+    if (day.visitorHitCounts !== undefined) {
+      const counts: Record<string, number> = {};
+      for (const [k, v] of Object.entries(asRecord(day.visitorHitCounts))) {
+        const n = Number(v) || 0;
+        if (n > 0) counts[k] = n;
+      }
+      pick.visitorHitCounts = counts;
+    }
+    if (day.autoRepeatVisitors !== undefined) {
+      pick.autoRepeatVisitors = stringArray(day.autoRepeatVisitors);
+    }
+    if (day.activeVisitors !== undefined) {
+      pick.activeVisitors = stringArray(day.activeVisitors);
+    }
     days[key] = pick;
   }
   return {
@@ -335,6 +361,25 @@ function mergeDayRecord(localDay: DayRecord, remoteDay: DayRecord): DayRecord {
   }
   if (localDay.sources !== undefined || remoteDay.sources !== undefined) {
     merged.sources = mergeCountObjects(localDay.sources, remoteDay.sources);
+  }
+  if (localDay.visitorHitCounts !== undefined || remoteDay.visitorHitCounts !== undefined) {
+    const counts: Record<string, number> = {};
+    for (const source of [localDay.visitorHitCounts || {}, remoteDay.visitorHitCounts || {}]) {
+      for (const [k, v] of Object.entries(source)) {
+        counts[k] = Math.max(counts[k] || 0, Number(v) || 0);
+      }
+    }
+    merged.visitorHitCounts = counts;
+  }
+  if (localDay.autoRepeatVisitors !== undefined || remoteDay.autoRepeatVisitors !== undefined) {
+    merged.autoRepeatVisitors = mergeStringSets(
+      localDay.autoRepeatVisitors,
+      remoteDay.autoRepeatVisitors,
+      20000,
+    );
+  }
+  if (localDay.activeVisitors !== undefined || remoteDay.activeVisitors !== undefined) {
+    merged.activeVisitors = mergeStringSets(localDay.activeVisitors, remoteDay.activeVisitors, 20000);
   }
   return merged;
 }
@@ -490,10 +535,96 @@ export function createAdminAnalytics(
     return store.days[key];
   };
 
-  const recordEvent = (name: string, kind: TrafficKind = trafficContext.getStore() || "customer") => {
+  // ── 반복 접속 필터 (2027-01-02) ────────────────────────────────
+  // 같은 방문자가 짧은 시간(5분)에 15회 이상, 또는 하루에 20회 이상 페이지를 다시 열면서
+  // 기능 이벤트를 한 번도 쓰지 않으면 자동·반복 접속(auto)으로 분류합니다.
+  // 기능 이벤트를 1건이라도 실행한 손님(activeVisitors)과 소수 페이지뷰의 일반 손님은 건드리지 않습니다.
+  const REPEAT_WINDOW_MS = 5 * 60 * 1000;
+  const REPEAT_WINDOW_HITS = 15;
+  const REPEAT_DAY_HITS = 20;
+  const recentHitTimes = new Map<string, number[]>();
+  const noteRecentHit = (key: string, now: number): number => {
+    const list = (recentHitTimes.get(key) || []).filter((ts) => now - ts <= REPEAT_WINDOW_MS);
+    list.push(now);
+    recentHitTimes.set(key, list);
+    if (recentHitTimes.size > 5000) {
+      for (const [k, times] of recentHitTimes) {
+        const last = times[times.length - 1];
+        if (!last || now - last > REPEAT_WINDOW_MS) recentHitTimes.delete(k);
+        if (recentHitTimes.size <= 2500) break;
+      }
+    }
+    return list.length;
+  };
+
+  const noteVisitorHitCount = (day: DayRecord, visitorHash: string): number => {
+    const counts = (day.visitorHitCounts = day.visitorHitCounts || {});
+    const next = (Number(counts[visitorHash]) || 0) + 1;
+    counts[visitorHash] = next;
+    const keys = Object.keys(counts);
+    if (keys.length > 5000) {
+      for (const k of keys.slice(0, keys.length - 4000)) delete counts[k];
+    }
+    return next;
+  };
+
+  /** 반복 접속으로 판단된 방문자의 그동안 고객으로 세었던 히트를 auto로 옮깁니다. */
+  const moveRepeatedVisitorToAuto = (
+    day: DayRecord,
+    visitorHash: string,
+    stableUid: string | undefined,
+    moveCount: number,
+  ) => {
+    const moved = Math.max(0, moveCount);
+    if (moved > 0) {
+      day.customerHits = Math.max(0, (Number(day.customerHits) || 0) - moved);
+      day.hits = Math.max(0, (Number(day.hits) || 0) - moved);
+      if (day.customerVisitors) {
+        day.customerVisitors = day.customerVisitors.filter((h) => h !== visitorHash);
+      }
+      if (day.visitors) day.visitors = day.visitors.filter((h) => h !== visitorHash);
+      if (stableUid && day.customerUids) {
+        day.customerUids = day.customerUids.filter((u) => u !== stableUid);
+      }
+      day.autoHits = (Number(day.autoHits) || 0) + moved;
+      pushUnique((day.autoVisitors = day.autoVisitors || []), visitorHash);
+    }
+    pushUnique((day.autoRepeatVisitors = day.autoRepeatVisitors || []), visitorHash);
+  };
+
+  /** 반복 접속으로 auto에 넣어 둔 방문자가 기능 이벤트를 실행하면 고객으로 되돌립니다(오탐 방지). */
+  const promoteRepeatedVisitorToCustomer = (
+    day: DayRecord,
+    visitorHash: string | undefined,
+    stableUid: string | undefined,
+  ) => {
+    if (!visitorHash) return;
+    if (!(day.autoRepeatVisitors || []).includes(visitorHash)) {
+      pushUnique((day.activeVisitors = day.activeVisitors || []), visitorHash);
+      return;
+    }
+    const total = Math.max(0, Number(day.visitorHitCounts?.[visitorHash]) || 0);
+    day.autoRepeatVisitors = (day.autoRepeatVisitors || []).filter((h) => h !== visitorHash);
+    if (day.autoVisitors) day.autoVisitors = day.autoVisitors.filter((h) => h !== visitorHash);
+    if (total > 0) {
+      day.autoHits = Math.max(0, (Number(day.autoHits) || 0) - total);
+      day.customerHits = (Number(day.customerHits) || 0) + total;
+      day.hits = (Number(day.hits) || 0) + total;
+      pushUnique((day.customerVisitors = day.customerVisitors || []), visitorHash);
+      pushUnique(day.visitors, visitorHash);
+      if (stableUid) pushUnique((day.customerUids = day.customerUids || []), stableUid);
+    }
+    pushUnique((day.activeVisitors = day.activeVisitors || []), visitorHash);
+  };
+
+  const recordEvent = (name: string, kindArg?: TrafficKind) => {
     try {
+      const ctx = trafficContext.getStore();
+      const kind = kindArg || ctx?.kind || "customer";
       const day = dayFor(kstDateKey());
       if (kind === "customer") {
+        // 기능 이벤트를 실행한 손님은 반복 접속이 아니므로, 혹시 auto로 옮겨 두었으면 고객으로 되돌립니다.
+        promoteRepeatedVisitorToCustomer(day, ctx?.visitorHash, ctx?.stableUid);
         day.events[name] = (day.events[name] || 0) + 1;
       } else {
         const bucket = (day.internalEvents = day.internalEvents || {});
@@ -534,11 +665,30 @@ export function createAdminAnalytics(
   // ── 페이지 방문 집계(고객 / 관리자·점검 / 자동 분리) ─────────────
   app.use((req: Request, _res: Response, next: NextFunction) => {
     let kind: TrafficKind = "customer";
+    let visitorHash = "";
+    let stableUid = "";
     try {
       kind = classify(req);
+      visitorHash = visitorHashFor(req);
+      stableUid = stableVisitorHashFor(req);
       if (isPageView(req)) {
-        const day = dayFor(kstDateKey());
-        const visitorHash = visitorHashFor(req);
+        const dayKey = kstDateKey();
+        const day = dayFor(dayKey);
+        if (kind === "customer") {
+          const prevCount = Number(day.visitorHitCounts?.[visitorHash]) || 0;
+          const nextCount = noteVisitorHitCount(day, visitorHash);
+          const now = Date.now();
+          const recentCount = noteRecentHit(`${dayKey}|${visitorHash}`, now);
+          if ((day.autoRepeatVisitors || []).includes(visitorHash)) {
+            kind = "auto";
+          } else if (!(day.activeVisitors || []).includes(visitorHash)) {
+            // 기능 이벤트 0건인 방문자가 짧은 시간·하루 기준을 넘으면 반복 접속(auto)으로 분류합니다.
+            if (recentCount >= REPEAT_WINDOW_HITS || nextCount >= REPEAT_DAY_HITS) {
+              moveRepeatedVisitorToAuto(day, visitorHash, stableUid, prevCount);
+              kind = "auto";
+            }
+          }
+        }
         if (kind === "auto") {
           day.autoHits = (Number(day.autoHits) || 0) + 1;
           pushUnique((day.autoVisitors = day.autoVisitors || []), visitorHash);
@@ -550,7 +700,7 @@ export function createAdminAnalytics(
         } else {
           day.customerHits = (Number(day.customerHits) || 0) + 1;
           pushUnique((day.customerVisitors = day.customerVisitors || []), visitorHash);
-          pushUnique((day.customerUids = day.customerUids || []), stableVisitorHashFor(req));
+          pushUnique((day.customerUids = day.customerUids || []), stableUid);
           day.hits += 1;
           pushUnique(day.visitors, visitorHash);
           // 유입경로(referrer·utm_source) — 순수 외부 고객 페이지 방문에만 가볍게 기록
@@ -568,7 +718,7 @@ export function createAdminAnalytics(
       /* ignore */
     }
     // 이 요청 동안 일어난 기능 이용(analytics.event)도 같은 분류로 셉니다.
-    trafficContext.run(kind, next);
+    trafficContext.run({ kind, visitorHash, stableUid }, next);
   });
 
   setInterval(persist, 20000).unref?.();
